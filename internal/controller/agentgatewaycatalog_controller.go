@@ -121,6 +121,7 @@ func (r *AgentGatewayCatalogReconciler) Reconcile(ctx context.Context, req ctrl.
 		fmt.Sprintf("%d catalog models rendered", len(catalog.Spec.Models)))
 
 	catalog.Status.GatewayURL = gatewayURL
+	catalog.Status.ExternalURL = platform.Status.ExternalURL
 
 	requeue, err := r.reconcileAcceptance(ctx, catalog, gatewayNamespace)
 	if err != nil {

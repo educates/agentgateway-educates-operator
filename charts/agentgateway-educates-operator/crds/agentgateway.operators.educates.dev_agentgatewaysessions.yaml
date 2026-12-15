@@ -262,6 +262,11 @@ spec:
                   any cleanup ran.
                 format: date-time
                 type: string
+              externalURL:
+                description: |-
+                  ExternalURL is the external base URL written into that Secret, or empty
+                  when the platform declares no external address.
+                type: string
               gatewayURL:
                 description: GatewayURL is the base URL written into that Secret,
                   API path included.

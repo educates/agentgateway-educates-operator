@@ -160,6 +160,20 @@ type AgentGatewayPlatformSpec struct {
 	// +optional
 	ExternalAgentgateway *ExternalAgentgatewaySpec `json:"externalAgentgateway,omitempty"`
 
+	// ExternalURL is an address that reaches the gateway from outside the
+	// cluster's own DNS, such as an Ingress hostname. Something a session runs
+	// that has DNS of its own, a virtual cluster for one, cannot resolve the
+	// in-cluster address.
+	//
+	// Only recorded, and handed to sessions as external-base-url. Publishing it,
+	// and giving it timeouts long enough for a model to answer, is up to
+	// whoever sets it. Scheme, host and port only: the gateway serves its API at
+	// the root of an address and nowhere else.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#\s]+$`
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
 	// AdminInterface exposes agentgateway's unauthenticated debugging UI on the
 	// data plane. Off unless set.
 	// +optional
@@ -213,6 +227,11 @@ type AgentGatewayPlatformStatus struct {
 	// other resource reads the address from here rather than reconstructing it.
 	// +optional
 	GatewayURL string `json:"gatewayURL,omitempty"`
+
+	// ExternalURL is the address declared for reaching the gateway from outside
+	// the cluster's DNS, or empty when none is.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
 
 	// GatewayNamespace is where the Gateway and its key registrations live.
 	// +optional

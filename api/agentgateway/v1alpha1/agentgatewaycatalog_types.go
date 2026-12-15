@@ -213,6 +213,10 @@ type AgentGatewayCatalogStatus struct {
 	// +optional
 	GatewayURL string `json:"gatewayURL,omitempty"`
 
+	// ExternalURL is read from the platform's status, like GatewayURL.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
 	// AvailableModels lists the catalog names an author may reference, so they
 	// can find out what exists without reading the spec of a resource they may
 	// not have access to. A model the gateway does not serve is left out, and

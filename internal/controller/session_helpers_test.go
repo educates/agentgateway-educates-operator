@@ -90,6 +90,18 @@ func createReadyCatalog() {
 	Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
 }
 
+// setCatalogExternalURL publishes an external address on the ready catalog, as
+// the catalog controller does with the platform's.
+func setCatalogExternalURL(url string) {
+	GinkgoHelper()
+
+	live := &agentgatewayv1alpha1.AgentGatewayCatalog{}
+	Expect(k8sClient.Get(ctx,
+		types.NamespacedName{Name: agentgatewayv1alpha1.SingletonName}, live)).To(Succeed())
+	live.Status.ExternalURL = url
+	Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
+}
+
 // setCatalogBudgets puts a budget policy on the ready catalog, the way a
 // cluster operator editing the singleton does.
 func setCatalogBudgets(budgets *agentgatewayv1alpha1.BudgetSpec) {

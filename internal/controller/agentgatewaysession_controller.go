@@ -119,8 +119,7 @@ func (r *AgentGatewaySessionReconciler) Reconcile(ctx context.Context, req ctrl.
 	// it does not. Generating on every pass would rotate a live attendee out of
 	// their session mid-workshop: the create-only defect inherited from the
 	// prior art, in reverse.
-	baseURL := catalog.gatewayURL + agentgatewayv1alpha1.APIBasePath
-	key, generated, err := r.ensureSecret(ctx, session, baseURL)
+	key, generated, err := r.ensureSecret(ctx, session, catalog.baseURLs())
 	if errors.Is(err, errSessionEnding) {
 		// Not a failure. The attendee's namespace is going away, so the key is
 		// meant to stop existing; minting a replacement would resurrect a live
@@ -224,7 +223,8 @@ func (r *AgentGatewaySessionReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	session.Status.SecretRef = &agentgatewayv1alpha1.SecretReference{Name: session.ResourceName()}
-	session.Status.GatewayURL = baseURL
+	session.Status.GatewayURL = catalog.baseURLs()[agentgatewayv1alpha1.SecretKeyBaseURL]
+	session.Status.ExternalURL = catalog.baseURLs()[agentgatewayv1alpha1.SecretKeyExternalBaseURL]
 	session.Status.ExpiresAt = &metav1.Time{Time: expiresAt}
 	session.Status.EffectiveTokenBudget = budget.Value
 	if cost.Configured {
@@ -293,6 +293,7 @@ func (r *AgentGatewaySessionReconciler) reject(ctx context.Context, session *age
 // resolve the address.
 type resolvedCatalog struct {
 	gatewayURL       string
+	externalURL      string // empty when the platform declares none
 	gatewayNamespace string
 
 	// The cluster-wide budget policy grants inherit from, read through the
@@ -304,6 +305,39 @@ type resolvedCatalog struct {
 	maxTokenBudget     *int64
 	defaultCostBudget  string
 	maxCostBudget      string
+}
+
+// baseURLs is every address a session's Secret carries, by its key there. One
+// that is not declared is absent.
+func (c resolvedCatalog) baseURLs() map[string]string {
+	urls := map[string]string{
+		agentgatewayv1alpha1.SecretKeyBaseURL: c.gatewayURL + agentgatewayv1alpha1.APIBasePath,
+	}
+	if c.externalURL != "" {
+		urls[agentgatewayv1alpha1.SecretKeyExternalBaseURL] = c.externalURL + agentgatewayv1alpha1.APIBasePath
+	}
+	return urls
+}
+
+// setBaseURLs makes a Secret's addresses the wanted ones, dropping one that is
+// no longer declared, and reports whether anything changed.
+func setBaseURLs(data map[string][]byte, urls map[string]string) bool {
+	changed := false
+	for _, key := range []string{
+		agentgatewayv1alpha1.SecretKeyBaseURL, agentgatewayv1alpha1.SecretKeyExternalBaseURL,
+	} {
+		current, present := data[key]
+		want, wanted := urls[key]
+		switch {
+		case wanted && string(current) != want:
+			data[key] = []byte(want)
+			changed = true
+		case !wanted && present:
+			delete(data, key)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // resolveCatalog finds the catalog and, through it, the gateway address and the
@@ -335,6 +369,7 @@ func (r *AgentGatewaySessionReconciler) resolveCatalog(ctx context.Context, sess
 
 	return resolvedCatalog{
 		gatewayURL:         catalog.Status.GatewayURL,
+		externalURL:        catalog.Status.ExternalURL,
 		gatewayNamespace:   platform.Status.GatewayNamespace,
 		defaultTokenBudget: catalog.CatalogDefaultTokenBudget(),
 		maxTokenBudget:     catalog.MaxTokenBudget(),
@@ -459,7 +494,7 @@ func (r *AgentGatewaySessionReconciler) secretOwnerNamespace(ctx context.Context
 //
 // The returned bool says whether a key was generated, which is the difference
 // between a first pass and a repair.
-func (r *AgentGatewaySessionReconciler) ensureSecret(ctx context.Context, session *agentgatewayv1alpha1.AgentGatewaySession, baseURL string) (key string, generated bool, err error) {
+func (r *AgentGatewaySessionReconciler) ensureSecret(ctx context.Context, session *agentgatewayv1alpha1.AgentGatewaySession, baseURLs map[string]string) (key string, generated bool, err error) {
 	name := session.ResourceName()
 
 	live := &corev1.Secret{}
@@ -470,10 +505,9 @@ func (r *AgentGatewaySessionReconciler) ensureSecret(ctx context.Context, sessio
 			// The key already exists, so it is reused verbatim. This is the
 			// whole point: a reconcile must not rotate a live attendee out of
 			// their session.
-			if string(live.Data[agentgatewayv1alpha1.SecretKeyBaseURL]) != baseURL {
-				live.Data[agentgatewayv1alpha1.SecretKeyBaseURL] = []byte(baseURL)
+			if setBaseURLs(live.Data, baseURLs) {
 				if err := r.Update(ctx, live); err != nil {
-					return "", false, fmt.Errorf("update the base URL in Secret: %w", err)
+					return "", false, fmt.Errorf("update the base URLs in Secret: %w", err)
 				}
 			}
 			return existing, false, nil
@@ -521,11 +555,9 @@ func (r *AgentGatewaySessionReconciler) ensureSecret(ctx context.Context, sessio
 			},
 		},
 		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{
-			agentgatewayv1alpha1.SecretKeyAPIKey:  []byte(key),
-			agentgatewayv1alpha1.SecretKeyBaseURL: []byte(baseURL),
-		},
+		Data: map[string][]byte{agentgatewayv1alpha1.SecretKeyAPIKey: []byte(key)},
 	}
+	setBaseURLs(secret.Data, baseURLs)
 
 	// The Secret is owned by the session *namespace*, not by this resource.
 	//
