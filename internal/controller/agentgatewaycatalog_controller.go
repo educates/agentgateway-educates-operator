@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -119,21 +120,13 @@ func (r *AgentGatewayCatalogReconciler) Reconcile(ctx context.Context, req ctrl.
 		agentgatewayv1alpha1.ReasonReady,
 		fmt.Sprintf("%d catalog models rendered", len(catalog.Spec.Models)))
 
-	// The catalog names are published so an author can find out which models
-	// exist without reading a resource they may not have access to.
-	names := make([]string, 0, len(catalog.Spec.Models))
-	for _, m := range catalog.Spec.Models {
-		names = append(names, m.Name)
-	}
-	catalog.Status.AvailableModels = names
 	catalog.Status.GatewayURL = gatewayURL
-	catalog.Status.Phase = agentgatewayv1alpha1.CatalogReady
 
-	setCondition(&catalog.Status.Conditions, catalog.Generation,
-		agentgatewayv1alpha1.ConditionReady, metav1.ConditionTrue,
-		agentgatewayv1alpha1.ReasonReady, "the catalog is rendered and serving")
-
-	return ctrl.Result{}, r.updateCatalogStatus(ctx, catalog)
+	requeue, err := r.reconcileAcceptance(ctx, catalog, gatewayNamespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: requeue}, r.updateCatalogStatus(ctx, catalog)
 }
 
 // renderModels writes one internal model plus one alias per catalog entry.
@@ -306,10 +299,16 @@ func (r *AgentGatewayCatalogReconciler) applyModel(ctx context.Context, catalog 
 		return err
 	}
 
+	// The catalog is reconciled on a timer, so most passes have nothing to
+	// write.
+	labels := live.GetLabels()
+	if equality.Semantic.DeepEqual(live.Object["spec"], any(spec)) && labels[ManagedByLabel] == ManagedByValue {
+		return nil
+	}
+
 	if err := unstructured.SetNestedMap(live.Object, spec, "spec"); err != nil {
 		return err
 	}
-	labels := live.GetLabels()
 	if labels == nil {
 		labels = map[string]string{}
 	}

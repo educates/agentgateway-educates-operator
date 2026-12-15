@@ -22,6 +22,7 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 	var (
 		mgrCancel context.CancelFunc
 		mgrDone   chan error
+		gateway   *fakeGateway
 	)
 
 	BeforeEach(func() {
@@ -50,6 +51,9 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			defer GinkgoRecover()
 			mgrDone <- mgr.Start(mgrCtx)
 		}()
+
+		gateway = &fakeGateway{}
+		go gateway.run(mgrCtx)
 	})
 
 	AfterEach(func() {
@@ -276,6 +280,110 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			}, alias)).To(Succeed())
 			aliasMatch, _, _ := unstructured.NestedString(alias.Object, "spec", "match", "model")
 			Expect(aliasMatch).To(Equal("fast"))
+		})
+	})
+
+	Describe("what the gateway says about the models", func() {
+		BeforeEach(func() {
+			createReadyPlatform()
+		})
+
+		smart := func() agentgatewayv1alpha1.CatalogModel {
+			model := defaultCatalogModel()
+			model.Name = "smart"
+			return model
+		}
+		message := func(condType string) string {
+			cond := findCondition(getCatalog().Status.Conditions, condType)
+			if cond == nil {
+				return ""
+			}
+			return cond.Message
+		}
+
+		// The failure ADR-0008 records: everything reported healthy while
+		// every request returned 404.
+		It("is not ready when the gateway refuses every model", func() {
+			gateway.refuse("fast-upstream", "secret agentgateway-system/openai-credentials not found")
+			createCatalog()
+
+			Eventually(func() string {
+				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonModelsRefused))
+
+			Expect(catalogCondition(agentgatewayv1alpha1.ConditionReady)).To(Equal(metav1.ConditionFalse))
+			Expect(message(agentgatewayv1alpha1.ConditionModelsAccepted)).To(
+				Equal("fast: secret agentgateway-system/openai-credentials not found"),
+				"the message must name the model and the gateway's own reason")
+			Expect(getCatalog().Status.AvailableModels).To(BeEmpty())
+		})
+
+		It("waits for a gateway that has reported nothing", func() {
+			gateway.setSilent(true)
+			createCatalog()
+
+			Eventually(func() string {
+				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonWaiting))
+			Expect(catalogCondition(agentgatewayv1alpha1.ConditionReady)).To(Equal(metav1.ConditionFalse))
+
+			gateway.setSilent(false)
+			Eventually(func() metav1.ConditionStatus {
+				return catalogCondition(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
+		})
+
+		// One mistyped Secret must not stop the workshops that use the others:
+		// a catalog that is not ready withholds every new attendee's key.
+		It("stays ready on the models that work, and says which does not", func() {
+			gateway.refuse("smart-upstream", "secret agentgateway-system/typo not found")
+			createCatalogWithModels(defaultCatalogModel(), smart())
+
+			Eventually(func() string {
+				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonModelsRefused))
+
+			Expect(catalogCondition(agentgatewayv1alpha1.ConditionReady)).To(Equal(metav1.ConditionTrue))
+			Expect(message(agentgatewayv1alpha1.ConditionReady)).To(ContainSubstring("1 of 2"))
+			Expect(message(agentgatewayv1alpha1.ConditionModelsAccepted)).To(ContainSubstring("smart: "))
+			Expect(getCatalog().Status.AvailableModels).To(Equal([]string{"fast"}),
+				"a model nobody can use must not be advertised")
+		})
+
+		// Nothing in the catalog changes when a missing Secret is created, so
+		// only looking again notices.
+		It("recovers once the gateway accepts the model", func() {
+			gateway.refuse("fast-upstream", "secret agentgateway-system/openai-credentials not found")
+			createCatalog()
+			Eventually(func() string {
+				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonModelsRefused))
+
+			gateway.accept("fast-upstream")
+			Eventually(func() metav1.ConditionStatus {
+				return catalogCondition(agentgatewayv1alpha1.ConditionReady)
+			}, 2*requeueShort, pollInterval).Should(Equal(metav1.ConditionTrue))
+			Expect(getCatalog().Status.AvailableModels).To(Equal([]string{"fast"}))
+		})
+
+		// Sessions wait on a catalog that is not ready, so an edit must not
+		// take readiness away while the gateway catches up with it.
+		It("stays ready while the gateway catches up with an edit", func() {
+			createCatalog()
+			Eventually(func() metav1.ConditionStatus {
+				return catalogCondition(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
+
+			gateway.setSilent(true)
+			live := getCatalog()
+			live.Spec.Models[0].Model = "gpt-4o"
+			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+
+			Eventually(func() string {
+				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonWaiting))
+			Expect(catalogCondition(agentgatewayv1alpha1.ConditionReady)).To(Equal(metav1.ConditionTrue))
+			Expect(getCatalog().Status.AvailableModels).To(Equal([]string{"fast"}))
 		})
 	})
 

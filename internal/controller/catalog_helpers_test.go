@@ -1,12 +1,17 @@
 package controller
 
 import (
+	"context"
+	"sync"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
 )
@@ -139,4 +144,65 @@ func cleanupCatalog() {
 		_ = k8sClient.Delete(ctx, platform)
 	}
 
+}
+
+// fakeGateway reports on rendered models as agentgateway's controller does,
+// which envtest does not run. It accepts every model unless told otherwise.
+type fakeGateway struct {
+	mu      sync.Mutex
+	refused map[string]string // model name to the message it is refused with
+	silent  bool              // reports on nothing, as with no gateway at all
+}
+
+func (g *fakeGateway) refuse(model, message string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refused == nil {
+		g.refused = map[string]string{}
+	}
+	g.refused[model] = message
+}
+
+func (g *fakeGateway) accept(model string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.refused, model)
+}
+
+func (g *fakeGateway) setSilent(silent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.silent = silent
+}
+
+// run writes statuses until the context ends. Errors are ignored: the next
+// pass retries, and a spec that depends on a status fails on its own.
+func (g *fakeGateway) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		g.report(ctx)
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (g *fakeGateway) report(ctx context.Context) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.silent {
+		return
+	}
+	models := newModelList()
+	if err := k8sClient.List(ctx, models, client.InNamespace(testGatewayNamespace),
+		client.MatchingLabels{ManagedByLabel: ManagedByValue}); err != nil {
+		return
+	}
+	for i := range models.Items {
+		live := &models.Items[i]
+		message, refused := g.refused[live.GetName()]
+		want := reportedModel(live.GetName(), GatewayName, live.GetGeneration(), live.GetGeneration(), true, !refused, message)
+		if got := readModelReport(live, GatewayName); !got.waiting && got.refusal == message {
+			continue
+		}
+		live.Object["status"] = want.Object["status"]
+		_ = k8sClient.Status().Update(ctx, live)
+	}
 }

@@ -41,6 +41,14 @@ const (
 	// ConditionModelsRendered reports whether every catalog entry has been
 	// rendered into agentgateway's own resources.
 	ConditionModelsRendered = "ModelsRendered"
+
+	// ConditionModelsAccepted reports whether the gateway serves every catalog
+	// model. False names the models it does not serve and why.
+	//
+	// Separate from Ready, which stays True while any model is served: a
+	// catalog that is not ready withholds every new attendee's key, and one
+	// broken model is no reason to.
+	ConditionModelsAccepted = "ModelsAccepted"
 )
 
 // Condition types set by the AgentGatewaySession controller.
@@ -91,4 +99,5 @@ const (
 	ReasonUninstalling        = "Uninstalling"
 	ReasonCustomResourceKinds = "CustomResourceKindsMissing"
 	ReasonBudgetClamped       = "BudgetClamped"
+	ReasonModelsRefused       = "ModelsRefused"
 )

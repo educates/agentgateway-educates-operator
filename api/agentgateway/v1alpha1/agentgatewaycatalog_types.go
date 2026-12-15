@@ -215,7 +215,8 @@ type AgentGatewayCatalogStatus struct {
 
 	// AvailableModels lists the catalog names an author may reference, so they
 	// can find out what exists without reading the spec of a resource they may
-	// not have access to.
+	// not have access to. A model the gateway does not serve is left out, and
+	// the ModelsAccepted condition says why.
 	// +listType=atomic
 	// +optional
 	AvailableModels []string `json:"availableModels,omitempty"`
