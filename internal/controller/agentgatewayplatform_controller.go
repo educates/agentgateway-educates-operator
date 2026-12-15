@@ -501,10 +501,11 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 	return true, ctrl.Result{}, nil
 }
 
-// markReady sets the summary condition and publishes the gateway URL other
+// markReady sets the summary condition and publishes the addresses other
 // resources read.
 func (r *AgentGatewayPlatformReconciler) markReady(platform *agentgatewayv1alpha1.AgentGatewayPlatform, namespace string) {
 	platform.Status.GatewayURL = gatewayURL(namespace)
+	platform.Status.ExternalURL = platform.Spec.ExternalURL
 	platform.Status.GatewayNamespace = namespace
 	platform.Status.Phase = agentgatewayv1alpha1.PlatformReady
 
@@ -513,8 +514,8 @@ func (r *AgentGatewayPlatformReconciler) markReady(platform *agentgatewayv1alpha
 		agentgatewayv1alpha1.ReasonReady, "the gateway is installed and serving")
 }
 
-// gatewayURL is the in-cluster address sessions use. Nothing outside the cluster
-// reaches the data plane, so this is always a cluster-local DNS name.
+// gatewayURL is the in-cluster address sessions use. Reaching the gateway any
+// other way is spec.externalURL, which this operator only records.
 func gatewayURL(namespace string) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", GatewayName, namespace, GatewayPort)
 }

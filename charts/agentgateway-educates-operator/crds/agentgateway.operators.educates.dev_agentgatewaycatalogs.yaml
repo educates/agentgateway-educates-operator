@@ -322,6 +322,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              externalURL:
+                description: ExternalURL is read from the platform's status, like
+                  GatewayURL.
+                type: string
               gatewayURL:
                 description: GatewayURL is read from the platform's status, never
                   reconstructed.

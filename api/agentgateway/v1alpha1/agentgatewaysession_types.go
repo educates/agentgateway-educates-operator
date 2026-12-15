@@ -177,6 +177,11 @@ type AgentGatewaySessionStatus struct {
 	// +optional
 	GatewayURL string `json:"gatewayURL,omitempty"`
 
+	// ExternalURL is the external base URL written into that Secret, or empty
+	// when the platform declares no external address.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
 	// ExpiresAt is when the participant key stops working regardless of whether
 	// any cleanup ran.
 	// +optional
@@ -270,6 +275,11 @@ const (
 	// SecretKeyBaseURL holds the base URL for an OpenAI client, which is the
 	// gateway's address followed by APIBasePath.
 	SecretKeyBaseURL = "base-url"
+
+	// SecretKeyExternalBaseURL holds the base URL by the platform's external
+	// address. Present only when the platform declares one, so a workshop that
+	// needs it fails at start, naming the key, rather than at its first request.
+	SecretKeyExternalBaseURL = "external-base-url"
 
 	// APIBasePath is where the gateway serves the OpenAI API. Clients take it as
 	// part of their base URL and append only the operation, such as

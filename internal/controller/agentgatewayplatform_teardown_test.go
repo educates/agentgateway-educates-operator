@@ -461,6 +461,37 @@ var _ = Describe("AgentGatewayPlatform teardown and provider switching", func() 
 		})
 	})
 
+	Describe("the external address", func() {
+		It("is recorded on the status, and removed with the setting", func() {
+			createPlatformIn(namespace)
+			updatePlatform(func(platform *agentgatewayv1alpha1.AgentGatewayPlatform) {
+				platform.Spec.ExternalURL = "https://llm.example.com:8443"
+			})
+			driveToReadyIn(namespace)
+			external := func() string { return getPlatform().Status.ExternalURL }
+			Eventually(external, pollTimeout, pollInterval).Should(Equal("https://llm.example.com:8443"))
+
+			updatePlatform(func(platform *agentgatewayv1alpha1.AgentGatewayPlatform) {
+				platform.Spec.ExternalURL = ""
+			})
+			Eventually(external, pollTimeout, pollInterval).Should(BeEmpty())
+		})
+
+		// The gateway serves its API at the root only, so an address with a path
+		// would be accepted here and then fail at every request.
+		It("is refused with a path, or without a scheme", func() {
+			for _, url := range []string{
+				"https://llm.example.com/v1", "https://llm.example.com/", "llm.example.com", "ftp://llm.example.com",
+			} {
+				err := k8sClient.Create(ctx, &agentgatewayv1alpha1.AgentGatewayPlatform{
+					ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
+					Spec:       agentgatewayv1alpha1.AgentGatewayPlatformSpec{ExternalURL: url},
+				})
+				Expect(apierrors.IsInvalid(err)).To(BeTrue(), "%s: %v", url, err)
+			}
+		})
+	})
+
 	Describe("a bundled install that cannot go ahead", func() {
 		// It used to be in the operator's log only, with an empty status.
 		It("says so on the status, and names what is in the way", func() {

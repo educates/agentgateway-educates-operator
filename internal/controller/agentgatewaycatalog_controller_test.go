@@ -108,6 +108,25 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 		})
 	})
 
+	Describe("the external address", func() {
+		It("follows the platform's status", func() {
+			createReadyPlatform()
+			createCatalog()
+
+			set := func(url string) {
+				live := getPlatform()
+				live.Status.ExternalURL = url
+				Expect(k8sClient.Status().Update(ctx, live)).To(Succeed())
+			}
+			external := func() string { return getCatalog().Status.ExternalURL }
+
+			set("https://llm.example.com")
+			Eventually(external, pollTimeout, pollInterval).Should(Equal("https://llm.example.com"))
+			set("")
+			Eventually(external, pollTimeout, pollInterval).Should(BeEmpty())
+		})
+	})
+
 	Describe("rendering models", func() {
 		BeforeEach(func() {
 			createReadyPlatform()

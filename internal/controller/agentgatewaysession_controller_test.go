@@ -1098,6 +1098,50 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 		})
 	})
 
+	Describe("the external address", func() {
+		secretData := func(name string) func() map[string]string {
+			return func() map[string]string {
+				secret := &corev1.Secret{}
+				if err := k8sClient.Get(ctx, types.NamespacedName{
+					Namespace: workshopNamespace, Name: name + agentgatewayv1alpha1.SecretSuffix,
+				}, secret); err != nil {
+					return nil
+				}
+				data := map[string]string{}
+				for k, v := range secret.Data {
+					data[k] = string(v)
+				}
+				return data
+			}
+		}
+
+		// Absent rather than empty or a copy of base-url, so a workshop that
+		// needs it fails at start and says what is missing.
+		It("is left out when the platform declares none", func() {
+			session := createSession("ws-ext-1")
+			Eventually(func() metav1.ConditionStatus {
+				return sessionCondition(session, agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
+			Expect(secretData("ws-ext-1")()).NotTo(HaveKey(agentgatewayv1alpha1.SecretKeyExternalBaseURL))
+		})
+
+		It("reaches a running session, and leaves it, without touching its key or base-url", func() {
+			createSession("ws-ext-2")
+			data := secretData("ws-ext-2")
+			Eventually(data, pollTimeout, pollInterval).Should(HaveKey(agentgatewayv1alpha1.SecretKeyAPIKey))
+			before := data()
+
+			setCatalogExternalURL("https://llm.example.com")
+			Eventually(data, pollTimeout, pollInterval).Should(
+				HaveKeyWithValue(agentgatewayv1alpha1.SecretKeyExternalBaseURL, "https://llm.example.com/v1"))
+			Expect(data()).To(HaveKeyWithValue(agentgatewayv1alpha1.SecretKeyAPIKey, before[agentgatewayv1alpha1.SecretKeyAPIKey]))
+			Expect(data()).To(HaveKeyWithValue(agentgatewayv1alpha1.SecretKeyBaseURL, testGatewayURL+"/v1"))
+
+			setCatalogExternalURL("")
+			Eventually(data, pollTimeout, pollInterval).Should(Equal(before))
+		})
+	})
+
 	Describe("status", func() {
 		// Status is what someone debugging a session reads, and what they paste
 		// when asking for help, so it must be useful and must not be a

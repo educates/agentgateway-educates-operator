@@ -16,6 +16,7 @@ this guide links to it rather than repeating it.
 - [Declaring the catalog](#declaring-the-catalog)
 - [Verifying](#verifying)
 - [Using it from a workshop](#using-it-from-a-workshop)
+- [Reaching the gateway from a nested cluster](#reaching-the-gateway-from-a-nested-cluster)
 - [Exposing the gateway UI](#exposing-the-gateway-ui)
 - [Upgrading](#upgrading)
 - [Uninstalling](#uninstalling)
@@ -404,6 +405,86 @@ workshop follows the cluster rather than freezing a number into the workshop
 definition. See [Budgets](#budgets) below.
 
 A complete working example is in [`sample-workshop/`](../sample-workshop/).
+
+## Reaching the gateway from a nested cluster
+
+`base-url` is an in-cluster Service name. Anything a session runs that has DNS
+of its own, such as a virtual cluster or a kind cluster, answers for
+`cluster.local` itself and can't resolve it. Give the gateway an address that
+resolves everywhere, and tell the platform about it.
+
+Publish the gateway with your ingress controller. For Contour, which Educates
+installs by default:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: llm-gateway
+  namespace: agentgateway-system
+  annotations:
+    projectcontour.io/response-timeout: infinity
+spec:
+  ingressClassName: contour
+  rules:
+    - host: llm.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agentgateway-educates
+                port:
+                  number: 4000
+```
+
+**The timeout is not optional.** Contour ends a response after 15 seconds by
+default, which is less than many models take: a slow reply becomes a `504`, and
+a streamed one stops part way through. Another ingress controller has a setting
+of its own for this. How long to wait for a model is still `requestTimeout` on
+the catalog.
+
+Then declare the address, with no path:
+
+```yaml
+apiVersion: agentgateway.operators.educates.dev/v1alpha1
+kind: AgentGatewayPlatform
+metadata:
+  name: cluster
+spec:
+  externalURL: http://llm.example.com
+```
+
+The operator only records it. It doesn't create the Ingress, or check that the
+address answers. Every session's Secret gets a second key, `external-base-url`,
+which ends in `/v1` as `base-url` does. The participant key is the same for both
+addresses:
+
+```yaml
+session:
+  env:
+    - name: NESTED_OPENAI_BASE_URL
+      valueFrom:
+        secretKeyRef:
+          name: $(session_name)-agentgateway
+          key: external-base-url
+```
+
+The key is there only while the platform declares an address. Without one, the
+session above doesn't start, and its pod reports `couldn't find key
+external-base-url in Secret`. Add `optional: true` to the `secretKeyRef` for a
+workshop that can do without it.
+
+Keep `base-url` for whatever runs in the session itself: it takes no detour
+through the ingress. With an `https` address, what connects to it has to trust
+the certificate, and a nested cluster doesn't trust your cluster's own CA unless
+the workshop gives it to it. Over plain `http` the participant key travels
+unencrypted, so keep that to a cluster on your own machine.
+
+The gateway refuses any request without a participant key, on this address as on
+the other. The Ingress above doesn't publish the
+[gateway UI](#exposing-the-gateway-ui), which has no authentication.
 
 ## Budgets
 
