@@ -74,7 +74,7 @@ func TestCostExpressionGuardsAgainstUnpricedRequests(t *testing.T) {
 		t.Errorf("the cost expression must read the realized cost from llm.cost.total: %s", expr)
 	}
 	if strings.Contains(expr, "llm.total_cost") {
-		t.Errorf("llm.total_cost does not exist in agentgateway v1.5.0: %s", expr)
+		t.Errorf("llm.total_cost does not exist in agentgateway: %s", expr)
 	}
 	// The fallback must be a positive flat charge. Charging nothing for what
 	// cannot be priced turns an unpriced model into an unmetered one, which is

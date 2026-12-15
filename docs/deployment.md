@@ -23,7 +23,7 @@ this guide links to it rather than repeating it.
 
 ## Prerequisites
 
-- **Kubernetes 1.32 or later.** agentgateway 1.5.x supports 1.32–1.37; Educates
+- **Kubernetes 1.32 or later.** agentgateway 1.8.x supports 1.32 to 1.37; Educates
   v4 requires 1.34+. The chart declares `kubeVersion: ">=1.32.0-0"`.
 - **Helm 3.8 or later**, for OCI registry support.
 - **An Educates cluster**, if you intend to use this from workshops. The
@@ -108,7 +108,7 @@ kubectl get crd gateways.gateway.networking.k8s.io \
   -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}{"\n"}'
 ```
 
-Anything in the 1.4–1.6 range works with agentgateway 1.5.x.
+Anything in the 1.5 to 1.7 range works with agentgateway 1.8.x.
 
 ## Installing the operator
 

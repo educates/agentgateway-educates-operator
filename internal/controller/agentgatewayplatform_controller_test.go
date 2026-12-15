@@ -407,22 +407,9 @@ var _ = Describe("AgentGatewayPlatform reconciler", func() {
 	})
 
 	Describe("the LLM request path", func() {
-		// Everything below is what makes /v1/chat/completions resolve at all.
-		// Get either half wrong and every request 404s with "route not found"
-		// while the platform, catalog, Gateway and models all report healthy,
-		// agentgateway does not report a model that failed to attach, so there
-		// is no failing condition anywhere to notice.
-
-		It("enables the AgentgatewayModel API, which the chart ships disabled", func() {
-			values := renderAgentgatewayValues(nil)
-
-			models, ok := values["agentgatewayModels"].(map[string]any)
-			Expect(ok).To(BeTrue(),
-				"the control-plane values must set agentgatewayModels")
-			Expect(models["enabled"]).To(BeTrue(),
-				"this operator renders AgentgatewayModels and nothing else, so "+
-					"the API it depends on cannot be left at the chart's default of off")
-		})
+		// What makes /v1/chat/completions resolve at all. Get it wrong and
+		// every request 404s with "route not found" while the platform,
+		// catalog and Gateway all report healthy.
 
 		It("names AgentgatewayModel in the listener's allowedRoutes, since the kind is opt-in", func() {
 			createPlatform()

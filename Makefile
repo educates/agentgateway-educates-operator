@@ -129,7 +129,7 @@ run: manifests generate fmt vet ## Run the operator against the current kubeconf
 # Note: ADR-0005 names cr.agentgateway.dev as the source, but that registry
 # denies anonymous pulls. ghcr.io/agentgateway/charts serves the same charts.
 CHART_REGISTRY ?= oci://ghcr.io/agentgateway/charts
-AGENTGATEWAY_CHART_VERSION ?= 1.5.0
+AGENTGATEWAY_CHART_VERSION ?= 1.8.1
 
 .PHONY: vendor-charts
 vendor-charts: ## Re-pull the agentgateway charts and refresh SHA256SUMS.
@@ -140,6 +140,7 @@ vendor-charts: ## Re-pull the agentgateway charts and refresh SHA256SUMS.
 		echo "Pulling $$chart $(AGENTGATEWAY_CHART_VERSION)"; \
 		helm pull "$(CHART_REGISTRY)/$$chart" --version "$(AGENTGATEWAY_CHART_VERSION)" -d "$$tmp" >/dev/null; \
 	done; \
+	rm -f vendored-charts/*.tgz; \
 	mv "$$tmp"/*.tgz vendored-charts/; \
 	cd vendored-charts && shasum -a 256 *.tgz > SHA256SUMS; \
 	echo "Refreshed vendored-charts/SHA256SUMS — review the diff before committing."

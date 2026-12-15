@@ -99,9 +99,7 @@ requiring cluster operators to install agentgateway themselves.
 
 ## Notes
 
-Chart provenance, including the digests of the 1.5.0 tarballs and the
-`cr.agentgateway.dev` correction, is recorded in
-`.scratch/agentgateway-operator/crd-shapes.md`.
+The digests of the embedded tarballs are in `vendored-charts/SHA256SUMS`.
 
 The Gateway API CRDs are a separate question from agentgateway's own, and are
 decided in ADR-0006.
