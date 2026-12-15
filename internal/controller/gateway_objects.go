@@ -361,11 +361,11 @@ func (r *AgentGatewayPlatformReconciler) ensureGateway(ctx context.Context, plat
 //
 // AgentgatewayModel is strictly opt-in: agentgateway's default kinds for an
 // HTTP listener are HTTPRoute and GRPCRoute, and a model attaching to a
-// listener that does not name its kind is ignored in silence: no status on the
-// model, no event, and the listener still reports Accepted and Programmed while
-// attachedRoutes stays 0. Every request then 404s with "route not found" even
-// though every resource looks healthy. Naming the kind is what enables the
-// listener's built-in LLM paths, /v1/chat/completions and /v1/models.
+// listener that does not name its kind is dropped: the listener still reports
+// Accepted and Programmed while attachedRoutes stays 0, and every request then
+// 404s with "route not found" while the Gateway looks healthy. Naming the kind
+// is what enables the listener's built-in LLM paths, /v1/chat/completions and
+// /v1/models.
 //
 // HTTPRoute is listed alongside it deliberately. Setting kinds at all narrows
 // the listener to exactly what is listed, so omitting HTTPRoute would revoke

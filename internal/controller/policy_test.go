@@ -4,6 +4,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
 )
 
@@ -21,8 +23,8 @@ var _ = Describe("renderPolicySpec", func() {
 	Describe("the upstream request timeout", func() {
 		// A reasoning model served locally can take well over a minute for one
 		// reply, past agentgateway's own default. The attendee then sees
-		// "upstream call failed: connection closed before message completed",
-		// which reads like a broken gateway rather than a slow model.
+		// "upstream call failed", which reads like a broken gateway rather
+		// than a slow model.
 		It("is written when the catalog asks for one", func() {
 			spec := renderPolicySpec(agentgatewayv1alpha1.FailClosed, "agentgateway-system", "180s", string(agentgatewayv1alpha1.DefaultBudgetWindow), agentgatewayv1alpha1.DefaultTokenBudget)
 
@@ -53,6 +55,22 @@ var _ = Describe("renderPolicySpec", func() {
 			global, _ := rateLimit["global"].(map[string]any)
 			Expect(global["failureMode"]).To(Equal(string(agentgatewayv1alpha1.FailOpen)),
 				"the failure mode must survive alongside the timeout")
+		})
+	})
+
+	Describe("the access log", func() {
+		// The only per-request record of what a participant key spent. The
+		// expression is the flattened form the rate-limit descriptors use.
+		It("names the session on every entry", func() {
+			spec := renderPolicySpec(agentgatewayv1alpha1.FailClosed, "agentgateway-system", "", string(agentgatewayv1alpha1.DefaultBudgetWindow), agentgatewayv1alpha1.DefaultTokenBudget)
+
+			added, found, err := unstructured.NestedSlice(spec, "frontend", "accessLog", "attributes", "add")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue(), "the policy must add attributes to the access log")
+			Expect(added).To(ConsistOf(map[string]any{
+				"name":       "session",
+				"expression": "apiKey.session",
+			}))
 		})
 	})
 

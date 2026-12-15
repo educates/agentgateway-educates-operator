@@ -163,3 +163,7 @@ make help          # every target
 
 CI is the same single Make target, so local and CI cannot drift. `make test-e2e`
 alone runs the e2e against a cluster you already have.
+
+## License
+
+Licensed under the Apache License, Version 2.0, in [LICENSE](LICENSE).

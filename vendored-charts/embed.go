@@ -23,21 +23,21 @@ import (
 // AgentgatewayChartVersion is the version of the agentgateway chart, which
 // installs the control plane. Reported in
 // status.bundledChartVersions.agentgateway.
-const AgentgatewayChartVersion = "1.5.0"
+const AgentgatewayChartVersion = "1.8.1"
 
 // AgentgatewayCRDsChartVersion is the version of the agentgateway-crds chart.
 // Installed before the main chart: the control plane comes up but never becomes
 // ready without its CRDs, which is a silent failure.
-const AgentgatewayCRDsChartVersion = "1.5.0"
+const AgentgatewayCRDsChartVersion = "1.8.1"
 
 // AgentgatewayAppVersion is the agentgateway release the embedded charts
 // install. Both charts carry the same appVersion.
-const AgentgatewayAppVersion = "1.5.0"
+const AgentgatewayAppVersion = "1.8.1"
 
-//go:embed agentgateway-1.5.0.tgz
+//go:embed agentgateway-1.8.1.tgz
 var agentgatewayTarball []byte
 
-//go:embed agentgateway-crds-1.5.0.tgz
+//go:embed agentgateway-crds-1.8.1.tgz
 var agentgatewayCRDsTarball []byte
 
 // Agentgateway parses the embedded agentgateway chart and returns it ready for

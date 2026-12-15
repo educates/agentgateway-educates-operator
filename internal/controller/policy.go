@@ -189,8 +189,8 @@ func (r *AgentGatewayPlatformReconciler) ensurePolicy(ctx context.Context, names
 	return r.Update(ctx, live)
 }
 
-// renderPolicySpec builds the policy that authenticates participant keys and
-// enforces token budgets.
+// renderPolicySpec builds the policy that authenticates participant keys,
+// enforces token budgets and names the session in the access log.
 //
 // Split out as a pure function so the descriptor shape: the part that is easy
 // to get subtly wrong and expensive to debug on a cluster, is unit-testable.
@@ -208,6 +208,26 @@ func renderPolicySpec(failureMode agentgatewayv1alpha1.RateLimitFailureMode, nam
 				"group": GatewayAPIGroup,
 				"kind":  KindGateway,
 				"name":  GatewayName,
+			},
+		},
+		// Names the session on every access log entry, beside the token counts
+		// agentgateway already logs. Without it nothing in the log ties a
+		// request to an attendee, and the log is where per-key usage is left to
+		// be read from (ADR-0004).
+		//
+		// On this policy rather than one of its own because access log settings
+		// do not merge: a second policy setting them on the same Gateway is
+		// ignored in favour of the older one.
+		"frontend": map[string]any{
+			"accessLog": map[string]any{
+				"attributes": map[string]any{
+					"add": []any{
+						map[string]any{
+							"name":       metadataKeySession,
+							"expression": "apiKey." + metadataKeySession,
+						},
+					},
+				},
 			},
 		},
 		"traffic": map[string]any{

@@ -31,11 +31,13 @@ spec:
     # Ollama, so the workshop runs with no paid credential and no data leaving
     # the network. baseURL is required for this provider and points at wherever
     # Ollama actually runs: it must resolve from *inside* the cluster, not just
-    # from your laptop. Pull the model first with `ollama pull llama3.2`.
+    # from your laptop. Keep the /v1: agentgateway appends nothing to an address
+    # with no path, and Ollama's OpenAI-compatible API lives under it. Pull the
+    # model first with `ollama pull llama3.2`.
     - name: fast
       provider: Ollama
       model: llama3.2:latest
-      baseURL: http://ollama.educates.test:11434
+      baseURL: http://ollama.educates.test:11434/v1
       credentialRef:
         name: agentgateway-provider-credentials
         key: api-key
@@ -47,13 +49,12 @@ spec:
     #
     # Prefer a small model for the second name too. A reasoning model such as
     # deepseek-r1:8b takes over a minute per reply on a laptop, which exceeds
-    # agentgateway's request timeout: the attendee sees `upstream call failed:
-    # connection closed before message completed`, not a slow answer. Raise
-    # `requestTimeout` below if you want one anyway.
+    # agentgateway's request timeout: the attendee sees `upstream call failed`,
+    # not a slow answer. Raise `requestTimeout` below if you want one anyway.
     - name: smart
       provider: Ollama
       model: llama3.2:latest
-      baseURL: http://ollama.educates.test:11434
+      baseURL: http://ollama.educates.test:11434/v1
       credentialRef:
         name: agentgateway-provider-credentials
         key: api-key
@@ -175,7 +176,7 @@ spec:
 # Ollama is the active configuration above. If yours runs inside the cluster
 # rather than on the network, the baseURL is its Service instead:
 #
-#     baseURL: http://ollama.ollama.svc.cluster.local:11434
+#     baseURL: http://ollama.ollama.svc.cluster.local:11434/v1
 #
 # Either way the name must resolve from inside the cluster. A hostname that
 # works on your laptop but not in a pod fails at the first request with an

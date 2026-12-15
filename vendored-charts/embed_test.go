@@ -4,6 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"helm.sh/helm/v4/pkg/chart/common"
+	"helm.sh/helm/v4/pkg/chart/common/util"
+	"helm.sh/helm/v4/pkg/engine"
+
 	"github.com/educates/agentgateway-educates-operator/internal/helm"
 )
 
@@ -87,27 +91,30 @@ func TestCRDsChartCarriesTheAgentgatewayCRDs(t *testing.T) {
 		t.Fatalf("load chart: %v", err)
 	}
 
-	// The CRDs ship as templates rather than in crds/, so count those.
-	if len(chrt.Templates) == 0 {
-		t.Fatal("agentgateway-crds chart carries no templates")
+	// Rendered rather than matched by file name: how the chart lays its CRDs
+	// out is upstream's business and has changed before, and what matters is
+	// what reaches the cluster.
+	values, err := util.ToRenderValues(chrt, nil, common.ReleaseOptions{}, nil)
+	if err != nil {
+		t.Fatalf("build render values: %v", err)
+	}
+	manifests, err := engine.Render(chrt, values)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	var rendered strings.Builder
+	for _, manifest := range manifests {
+		rendered.WriteString(manifest)
 	}
 
-	wanted := map[string]bool{
-		"agentgatewaypolicies":   false,
-		"agentgatewaymodels":     false,
-		"agentgatewayparameters": false,
-		"agentgatewaybackends":   false,
-	}
-	for _, tpl := range chrt.Templates {
-		for kind := range wanted {
-			if strings.Contains(tpl.Name, kind) {
-				wanted[kind] = true
-			}
-		}
-	}
-	for kind, found := range wanted {
-		if !found {
-			t.Errorf("agentgateway-crds chart has no template for %s", kind)
+	for _, crd := range []string{
+		"agentgatewaypolicies.agentgateway.dev",
+		"agentgatewaymodels.agentgateway.dev",
+		"agentgatewayparameters.agentgateway.dev",
+		"agentgatewaybackends.agentgateway.dev",
+	} {
+		if !strings.Contains(rendered.String(), `"name":"`+crd+`"`) {
+			t.Errorf("agentgateway-crds chart does not render the %s CRD", crd)
 		}
 	}
 }

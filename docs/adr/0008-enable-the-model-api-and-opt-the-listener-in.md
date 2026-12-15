@@ -4,7 +4,12 @@ Date: 2026-09-04
 
 ## Status
 
-Accepted
+Accepted. The first half of the decision is moot since agentgateway 1.6, which
+serves the `AgentgatewayModel` API unconditionally and dropped the
+`agentgatewayModels.enabled` chart value, so the operator no longer sets it.
+The second half, naming the kind on the listener, still holds: models remain
+opt-in per listener at 1.8.1. `AgentgatewayModel` also carries a status there,
+reporting its parents, where 1.5.0 wrote none.
 
 ## Context
 
@@ -85,20 +90,16 @@ The chart does not ship the `httproutes` CRD, and naming the kind in
 the control plane, and confirming `attachedRoutes` stayed at 2 and requests
 still routed. Listing a kind whose CRD is absent is inert.
 
-Tracking an experimental API means this can change under us. The values
-renderer and `listenerRouteKinds` are the two places to look if models stop
-attaching after an agentgateway upgrade, and the check below is the fastest way
-to tell.
+Tracking an experimental API means this can change under us.
+`listenerRouteKinds` is the place to look if models stop attaching after an
+agentgateway upgrade, and the check below is the fastest way to tell.
 
 ## Notes
 
-The diagnostic worth keeping, since no condition reports this failure:
+The diagnostic worth keeping, since the Gateway's conditions do not report this
+failure:
 
 ```sh
-# Is the API on?
-kubectl get deploy agentgateway -n agentgateway-system \
-  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AGW_ENABLE_AGENTGATEWAY_MODELS")].value}'
-
 # Does the listener accept the kind? Must list AgentgatewayModel.
 kubectl get gateway agentgateway-educates -n agentgateway-system \
   -o jsonpath='{.status.listeners[0].supportedKinds}'

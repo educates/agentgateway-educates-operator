@@ -20,15 +20,13 @@ import (
 // namespace strips finalizers and orphans the registration outright, no
 // teardown path this operator controls runs at all in that case (ADR-0002).
 //
-// The natural home for this would be the gateway: stamp an expiry on the
-// registration and let an authorization rule reject a key past it. That is not
-// possible on agentgateway 1.5.0. Its CEL provides `timestamp()` and duration
-// arithmetic but no `now()`, and exposes no request-time property, so an
-// expression has nothing to compare an expiry against. Verified against
-// `crates/cel-fork/cel/src/context.rs` (the builtin function table) and
-// `crates/agentgateway/src/cel/` at tag v1.5.0.
+// Enforcement lives in the operator rather than at the gateway. agentgateway's
+// CEL has no `now()`, but it does expose `request.startTime`, so an
+// authorization rule could compare the expiry stamped on a registration against
+// it. Nothing renders such a rule today, and one would complement this sweep
+// rather than replace it: a rejected key still leaves its registration behind,
+// and only deleting it cleans up.
 //
-// So enforcement lives here instead, in the one place that does have a clock.
 // A sweep deletes registrations whose expiry has passed. Deleting the
 // registration is exactly what revokes the key: agentgateway resolves API keys
 // by watching these ConfigMaps, so a removed entry stops authenticating on the

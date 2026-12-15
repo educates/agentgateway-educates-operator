@@ -67,6 +67,10 @@ type CatalogModel struct {
 
 	// BaseURL overrides the provider's address. Required by agentgateway for
 	// the Ollama provider.
+	//
+	// It is the complete base, API path included: agentgateway appends only the
+	// operation, so an address with no path is served from `/`. Ollama's is
+	// `http://<host>:11434/v1`.
 	// +kubebuilder:validation:Pattern=`^https?://`
 	// +optional
 	BaseURL string `json:"baseURL,omitempty"`
@@ -108,9 +112,8 @@ type AgentGatewayCatalogSpec struct {
 	//
 	// Exists for slow models rather than as a tuning knob. A reasoning model
 	// served locally by Ollama can take well over a minute for one reply, past
-	// agentgateway's own default, and the attendee sees `upstream call failed:
-	// connection closed before message completed`, which reads like a broken
-	// gateway, not a slow model.
+	// agentgateway's own default, and the attendee sees `upstream call failed`,
+	// which reads like a broken gateway, not a slow model.
 	//
 	// A Go duration string: "90s", "3m". Left unset, agentgateway's default
 	// applies, which is right for every hosted provider.

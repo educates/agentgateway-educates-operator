@@ -29,7 +29,11 @@ import (
 // constraint ADR-0001 exists to protect (ADR-0003).
 
 const (
-	ratelimitImage = "envoyproxy/ratelimit:master"
+	// Pinned to a commit tag. The project's last versioned release is v1.4.0,
+	// from 2020; since then it publishes only commit tags and a moving
+	// `master`, and an operator release has to keep deploying the rate-limit
+	// service it was tested with.
+	ratelimitImage = "envoyproxy/ratelimit:a7a61514"
 	redisImage     = "redis:7-alpine"
 
 	redisName = "agentgateway-ratelimit-redis"

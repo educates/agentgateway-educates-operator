@@ -16,7 +16,7 @@ annotations:
   educates.dev/image-registry-namespace: "educates"
 version: 0.1.0
 appVersion: 0.1.0
-# agentgateway 1.5.x supports Kubernetes 1.32-1.37; Educates v4 requires 1.34+.
+# agentgateway 1.8.x supports Kubernetes 1.32-1.37; Educates v4 requires 1.34+.
 kubeVersion: ">=1.32.0-0"
 home: https://educates.dev
 sources:
