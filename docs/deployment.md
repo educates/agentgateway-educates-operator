@@ -279,6 +279,22 @@ either is not ready, its conditions say which step is outstanding:
 kubectl get agentgatewayplatform cluster -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.message}{"\n"}{end}'
 ```
 
+A model missing from the `Models` column is one the gateway does not serve. The
+catalog's `ModelsAccepted` condition names it and gives the gateway's reason:
+
+```console
+$ kubectl get agentgatewaycatalog cluster \
+    -o jsonpath='{.status.conditions[?(@.type=="ModelsAccepted")].message}{"\n"}'
+smart: secret agentgateway-system/anthropic-credentials not found
+```
+
+The catalog stays `Ready` while at least one model is served, so a mistake in
+one entry does not stop workshops that use the others. With none served it is
+not `Ready`, and new sessions wait for it. The operator looks again every minute,
+and every 15 seconds while a model is refused, so it recovers on its own once
+the cause is fixed. A `Ready` catalog says that the gateway accepted the models,
+not that the provider accepts the credential: only a request shows that.
+
 For an end-to-end check against a live workshop, follow
 [the validation runbook](validation/workshop-validation.md).
 
@@ -649,8 +665,10 @@ If the Secret exists but the registration does not, the session did not reach
 
 ### An attendee gets 404 on the model
 
-They asked for a name that is not in the catalog. `kubectl get
-agentgatewaycatalog cluster` lists the available names in its `Models` column.
+They asked for a name that is not in the catalog, or that the gateway does not
+serve. `kubectl get agentgatewaycatalog cluster` lists the available names in its
+`Models` column; for one that is declared and missing there, see
+[Verifying](#verifying).
 
 ### An attendee gets 429 immediately
 
