@@ -23,9 +23,9 @@ jobs:
     name: make ci-operator
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -35,7 +35,7 @@ jobs:
       # reinstall on every run without risking a stale binary: a version bump
       # changes the name and misses the cache.
       - name: Cache tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bin
           key: ${{ runner.os }}-tools-${{ hashFiles('Makefile', 'go.mod') }}

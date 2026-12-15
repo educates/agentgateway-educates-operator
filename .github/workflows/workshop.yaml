@@ -34,7 +34,7 @@ jobs:
     name: publish-workshop
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Publishes sample-workshop/ to ghcr.io/<owner> and uploads the resolved
       # workshop definition as a build artefact.
