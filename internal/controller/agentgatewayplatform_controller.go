@@ -10,7 +10,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -55,18 +57,12 @@ type AgentGatewayPlatformReconciler struct {
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewayplatforms/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewayplatforms/finalizers,verbs=update
 
-// The operator installs agentgateway's charts, which ship their own RBAC.
-// Kubernetes forbids creating a role granting permissions the creator lacks, so
-// this operator needs bind and escalate on ClusterRoles, approximately
-// cluster-admin equivalent, and stated plainly in the chart's README (ADR-0005).
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles;clusterrolebindings;roles;rolebindings,verbs=get;list;watch;create;update;patch;delete;bind;escalate
-// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;create;update;patch;delete
+// What installing agentgateway itself takes, bind and escalate among them, is a
+// role of its own, see internal/helm/rbac.go.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=serviceaccounts;services;configmaps,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services;configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 
 // The Educates cluster config is read as an input contract and never written.
 // Read-only, and only its status (the v4 contract), so a missing CRD is
@@ -105,19 +101,38 @@ func (r *AgentGatewayPlatformReconciler) Reconcile(ctx context.Context, req ctrl
 
 	log.V(1).Info("reconciling platform", "provider", platform.Spec.Provider)
 
-	// Before the gateway namespace is recorded: a platform switched to external
-	// still has its registrations, and perhaps its gateway, in the old one.
-	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal {
-		return r.refuseExternal(ctx, platform)
+	if err := r.drainPrevious(ctx, platform); err != nil {
+		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed,
+			fmt.Errorf("remove what the previous configuration installed: %w", err))
 	}
-
 	platform.Status.GatewayNamespace = platform.GatewayNamespace()
 
-	return r.reconcileBundled(ctx, platform)
+	return r.reconcileInstall(ctx, platform)
 }
 
-// reconcileBundled runs the ordered install, each step gating the next.
-func (r *AgentGatewayPlatformReconciler) reconcileBundled(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (ctrl.Result, error) {
+// reportFailure records an error on the status before returning it for a retry.
+// An error only in the operator's log leaves a cluster operator looking at a
+// platform that says nothing at all.
+func (r *AgentGatewayPlatformReconciler) reportFailure(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, reason string, err error) (ctrl.Result, error) {
+	for _, condType := range []string{
+		agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ConditionReady,
+	} {
+		setCondition(&platform.Status.Conditions, platform.Generation,
+			condType, metav1.ConditionFalse, reason, err.Error())
+	}
+	platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
+	if statusErr := r.updateStatus(ctx, platform); statusErr != nil {
+		logf.FromContext(ctx).Error(statusErr, "recording a failure")
+	}
+	return ctrl.Result{}, err
+}
+
+// reconcileInstall runs the ordered install, each step gating the next.
+//
+// The provider decides only where agentgateway itself comes from, in steps 2
+// and 3. The Gateway, and everything that protects it, is this operator's own
+// in both cases (ADR-0010).
+func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (ctrl.Result, error) {
 	namespace := platform.GatewayNamespace()
 
 	// The Educates cluster config is surfaced as its own condition but does not
@@ -141,15 +156,23 @@ func (r *AgentGatewayPlatformReconciler) reconcileBundled(ctx context.Context, p
 		return res, err
 	}
 
-	// Step 2: the CRDs chart. Before the control plane: agentgateway comes up
-	// but never becomes ready without its CRDs, and that failure is silent.
-	if done, res, err := r.reconcileCRDsChart(ctx, platform, namespace); !done {
-		return res, err
-	}
+	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal {
+		// Steps 2 and 3: somebody else's, so only checked.
+		if done, res, err := r.requireExternalInstallation(ctx, platform); !done {
+			return res, err
+		}
+	} else {
+		// Step 2: the CRDs chart. Before the control plane: agentgateway comes
+		// up but never becomes ready without its CRDs, and that failure is
+		// silent.
+		if done, res, err := r.reconcileCRDsChart(ctx, platform, namespace); !done {
+			return res, err
+		}
 
-	// Step 3: the control plane itself.
-	if done, res, err := r.reconcileControlPlane(ctx, platform, namespace); !done {
-		return res, err
+		// Step 3: the control plane itself.
+		if done, res, err := r.reconcileControlPlane(ctx, platform, namespace); !done {
+			return res, err
+		}
 	}
 
 	// Step 4: the parameters overlay, before the Gateway, so the data-plane
@@ -203,25 +226,67 @@ func (r *AgentGatewayPlatformReconciler) reconcileBundled(ctx context.Context, p
 	return ctrl.Result{}, r.updateStatus(ctx, platform)
 }
 
-// refuseExternal reports that a gateway somebody else installed is not supported
-// yet, and touches nothing.
-//
-// Supporting one takes more than skipping the install: the models have to
-// attach to the Gateway the platform names, and that Gateway needs the API-key
-// policy and the rate-limit service before it may serve them, or it serves them
-// to anyone. Until the operator does that, the catalog waits on a platform that
-// is not ready, so no model is rendered.
-//
-// A bundled gateway installed before the switch is left running. Attendees may
-// be using it, and switching back resumes it.
-func (r *AgentGatewayPlatformReconciler) refuseExternal(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (ctrl.Result, error) {
+// requireExternalInstallation gates on agentgateway's CRDs, the one sign of an
+// installation that does not depend on how somebody else named or placed it.
+// Whether its controller is running shows in the next step, on the GatewayClass.
+func (r *AgentGatewayPlatformReconciler) requireExternalInstallation(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (bool, ctrl.Result, error) {
+	present, err := r.kindPresent(schema.GroupKind{Group: AgentgatewayGroup, Kind: KindAgentgatewayModel}, AgentgatewayVersion)
+	if err != nil {
+		return false, ctrl.Result{}, err
+	}
+	if !present {
+		const message = "agentgateway's CRDs are not on this cluster: install agentgateway 1.6 or later, " +
+			"or use provider BundledAgentgateway to have this operator install it"
+		setCondition(&platform.Status.Conditions, platform.Generation,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, metav1.ConditionFalse,
+			agentgatewayv1alpha1.ReasonNotFound, message)
+		setCondition(&platform.Status.Conditions, platform.Generation,
+			agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
+			agentgatewayv1alpha1.ReasonNotFound, message)
+		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
+		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
+	}
+
 	setCondition(&platform.Status.Conditions, platform.Generation,
-		agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
-		agentgatewayv1alpha1.ReasonUnsupported,
-		"provider ExternalAgentgateway is not supported yet, so nothing was changed on the cluster; "+
-			"use BundledAgentgateway, and see https://github.com/educates/agentgateway-educates-operator/issues/8")
-	platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-	return ctrl.Result{}, r.updateStatus(ctx, platform)
+		agentgatewayv1alpha1.ConditionControlPlaneReady, metav1.ConditionTrue,
+		agentgatewayv1alpha1.ReasonReady, "using the agentgateway already installed on this cluster")
+	platform.Status.BundledChartVersions = nil
+	return true, ctrl.Result{}, nil
+}
+
+// reportInstallFailure reports a chart that would not install, and says so
+// plainly when the reason is an agentgateway that was there first.
+func (r *AgentGatewayPlatformReconciler) reportInstallFailure(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, namespace string, installErr error) (ctrl.Result, error) {
+	crd := &unstructured.Unstructured{}
+	crd.SetGroupVersionKind(schema.GroupVersionKind{
+		Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition",
+	})
+	if err := r.Get(ctx, types.NamespacedName{Name: "agentgatewaymodels." + AgentgatewayGroup}, crd); err != nil {
+		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed, installErr)
+	}
+	owner, foreign := foreignRelease(crd, namespace)
+	if !foreign {
+		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed, installErr)
+	}
+	return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonReleaseConflict,
+		fmt.Errorf("agentgateway is already installed on this cluster, %s; %s: %w", owner, useExternalHint, installErr))
+}
+
+// useExternalHint is what to do about an agentgateway that is in the way.
+const useExternalHint = "set provider: ExternalAgentgateway to run on it"
+
+// foreignRelease describes who installed one of agentgateway's CRDs, going by
+// the annotations Helm writes, and whether that is anyone but this platform.
+func foreignRelease(crd *unstructured.Unstructured, namespace string) (owner string, foreign bool) {
+	annotations := crd.GetAnnotations()
+	release, releaseNamespace := annotations["meta.helm.sh/release-name"], annotations["meta.helm.sh/release-namespace"]
+	if release == "" {
+		return "without Helm", true
+	}
+	if release == AgentgatewayCRDsReleaseName && releaseNamespace == namespace {
+		return "", false
+	}
+	return fmt.Sprintf("by Helm release %q in namespace %q", release, releaseNamespace), true
 }
 
 // reconcileClusterConfig surfaces the Educates cluster config's readiness as a
@@ -263,7 +328,7 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayAPI(ctx context.Context
 		return true, ctrl.Result{}, nil
 	}
 
-	present, err := r.gatewayAPIPresent(ctx)
+	present, err := r.kindPresent(schema.GroupKind{Group: GatewayAPIGroup, Kind: KindGateway}, GatewayAPIVersion)
 	if err != nil {
 		return false, ctrl.Result{}, err
 	}
@@ -296,7 +361,8 @@ func (r *AgentGatewayPlatformReconciler) reconcileCRDsChart(ctx context.Context,
 	res, err := r.converge(ctx, namespace, AgentgatewayCRDsReleaseName, chrt,
 		renderAgentgatewayCRDsValues(platform))
 	if err != nil {
-		return false, ctrl.Result{}, err
+		result, err := r.reportInstallFailure(ctx, platform, namespace, err)
+		return false, result, err
 	}
 
 	if proceed, result, err := r.handleReleaseResult(ctx, platform,
@@ -317,7 +383,8 @@ func (r *AgentGatewayPlatformReconciler) reconcileControlPlane(ctx context.Conte
 	res, err := r.converge(ctx, namespace, AgentgatewayReleaseName, chrt,
 		renderAgentgatewayValues(platform))
 	if err != nil {
-		return false, ctrl.Result{}, err
+		result, err := r.reportInstallFailure(ctx, platform, namespace, err)
+		return false, result, err
 	}
 
 	if proceed, result, err := r.handleReleaseResult(ctx, platform,
@@ -356,14 +423,15 @@ func (r *AgentGatewayPlatformReconciler) reconcileControlPlane(ctx context.Conte
 // election, which is why a ready Deployment is not enough to proceed on
 // (ADR-0005).
 func (r *AgentGatewayPlatformReconciler) waitForGatewayClass(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (bool, ctrl.Result, error) {
+	className := platform.GatewayClassName()
 	gwc := newGatewayClass()
-	err := r.Get(ctx, types.NamespacedName{Name: GatewayClassName}, gwc)
+	err := r.Get(ctx, types.NamespacedName{Name: className}, gwc)
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 			setCondition(&platform.Status.Conditions, platform.Generation,
 				agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
 				agentgatewayv1alpha1.ReasonWaiting,
-				fmt.Sprintf("waiting for agentgateway's controller to create GatewayClass %q", GatewayClassName))
+				fmt.Sprintf("waiting for agentgateway's controller to create GatewayClass %q", className))
 			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
 			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
@@ -374,7 +442,7 @@ func (r *AgentGatewayPlatformReconciler) waitForGatewayClass(ctx context.Context
 		setCondition(&platform.Status.Conditions, platform.Generation,
 			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
 			agentgatewayv1alpha1.ReasonWaiting,
-			fmt.Sprintf("GatewayClass %q has not reported Accepted", GatewayClassName))
+			fmt.Sprintf("GatewayClass %q has not reported Accepted", className))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
 		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
@@ -481,7 +549,7 @@ func (r *AgentGatewayPlatformReconciler) handleReleaseResult(
 		setCondition(&platform.Status.Conditions, platform.Generation,
 			agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
 			agentgatewayv1alpha1.ReasonReleaseConflict,
-			fmt.Sprintf("Helm release %q is owned by someone else", service))
+			fmt.Sprintf("Helm release %q is owned by someone else; %s", service, useExternalHint))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
 		return false, ctrl.Result{}, r.updateStatus(ctx, platform)
 

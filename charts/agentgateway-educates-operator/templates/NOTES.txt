@@ -1,8 +1,13 @@
 {{ .Chart.Name }} {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 
+{{ if .Values.agentgateway.install -}}
 This operator's ServiceAccount holds bind and escalate on ClusterRoles, which is
 approximately cluster-admin equivalent. It needs this to install agentgateway's
 RBAC-bearing charts. See the chart README before using it on a shared cluster.
+{{- else -}}
+This operator has no permission to install agentgateway, so it needs one that is
+already on the cluster and a platform with provider: ExternalAgentgateway.
+{{- end }}
 
 Nothing is installed until you declare a platform:
 
@@ -12,7 +17,7 @@ Nothing is installed until you declare a platform:
     metadata:
       name: cluster
     spec:
-      provider: BundledAgentgateway
+      provider: {{ ternary "BundledAgentgateway" "ExternalAgentgateway" .Values.agentgateway.install }}
     EOF
 
 Watch it come up:
@@ -23,7 +28,7 @@ Then declare the models workshops may use, with credentials referenced by Secret
 name:
 
     kubectl create secret generic openai-credentials \
-      --namespace agentgateway-system --from-literal=api-key=sk-...
+      --namespace {{ ternary "agentgateway-system" "agentgateway-educates" .Values.agentgateway.install }} --from-literal=api-key=sk-...
 
     kubectl apply -f - <<'EOF'
     apiVersion: agentgateway.operators.educates.dev/v1alpha1

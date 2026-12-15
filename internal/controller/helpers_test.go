@@ -150,9 +150,16 @@ func markDeploymentAvailable(namespace, name string) {
 // fixture rather than something the reconciler produces.
 func createAcceptedGatewayClass() {
 	GinkgoHelper()
+	createAcceptedGatewayClassNamed(GatewayClassName)
+}
+
+// createAcceptedGatewayClassNamed is createAcceptedGatewayClass for an
+// installation that uses another class name.
+func createAcceptedGatewayClassNamed(name string) {
+	GinkgoHelper()
 
 	gwc := newGatewayClass()
-	gwc.SetName(GatewayClassName)
+	gwc.SetName(name)
 	Expect(unstructured.SetNestedField(gwc.Object,
 		"agentgateway.dev/agentgateway", "spec", "controllerName")).To(Succeed())
 
@@ -161,7 +168,7 @@ func createAcceptedGatewayClass() {
 	}
 
 	live := newGatewayClass()
-	Expect(k8sClient.Get(ctx, types.NamespacedName{Name: GatewayClassName}, live)).To(Succeed())
+	Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, live)).To(Succeed())
 	Expect(unstructured.SetNestedSlice(live.Object, []any{
 		map[string]any{
 			"type":               "Accepted",

@@ -42,21 +42,32 @@ func (r *AgentGatewayPlatformReconciler) reconcileDelete(ctx context.Context, pl
 		log.V(1).Info("could not record uninstalling status; continuing with teardown", "error", err)
 	}
 
-	namespace := platform.GatewayNamespace()
-	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal {
-		// Nothing is installed for an external provider, but a platform
-		// switched to it may still have the bundled gateway it had before. Its
-		// namespace is on the status, and never the external one.
-		namespace = platform.Status.GatewayNamespace
+	if err := r.drainPrevious(ctx, platform); err != nil {
+		return ctrl.Result{}, err
 	}
-	if namespace == "" {
-		return r.releaseFinalizer(ctx, platform)
-	}
-
-	if err := r.drainAll(ctx, platform, namespace); err != nil {
+	if err := r.drainAll(ctx, platform, platform.GatewayNamespace()); err != nil {
 		return ctrl.Result{}, err
 	}
 	return r.releaseFinalizer(ctx, platform)
+}
+
+// drainPrevious removes what an earlier version of the spec installed and the
+// current one does not: everything in a namespace the platform has moved away
+// from, and the bundled agentgateway of a platform switched to an external one.
+//
+// Like any drain it removes only what this operator created, so it is safe in a
+// namespace somebody else's agentgateway also lives in.
+func (r *AgentGatewayPlatformReconciler) drainPrevious(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) error {
+	namespace := platform.GatewayNamespace()
+	if previous := platform.Status.GatewayNamespace; previous != "" && previous != namespace {
+		if err := r.drainAll(ctx, platform, previous); err != nil {
+			return err
+		}
+	}
+	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal {
+		return r.drainReleases(ctx, namespace)
+	}
+	return nil
 }
 
 // drainAll removes everything, in strict reverse install order.
@@ -74,16 +85,8 @@ func (r *AgentGatewayPlatformReconciler) drainAll(ctx context.Context, platform 
 		return err
 	}
 
-	// 5: the rate-limit service and its counter store.
-	if err := r.uninstallRelease(ctx, namespace, RateLimitReleaseName); err != nil {
-		return err
-	}
-
-	// 4, 3: the control plane, then its CRDs.
-	if err := r.uninstallRelease(ctx, namespace, AgentgatewayReleaseName); err != nil {
-		return err
-	}
-	if err := r.uninstallRelease(ctx, namespace, AgentgatewayCRDsReleaseName); err != nil {
+	// 5, 4, 3: the rate-limit service, the control plane, then its CRDs.
+	if err := r.drainReleases(ctx, namespace); err != nil {
 		return err
 	}
 
@@ -155,6 +158,20 @@ func (r *AgentGatewayPlatformReconciler) drainModels(ctx context.Context, namesp
 
 	for i := range models.Items {
 		if err := r.deleteIfPresent(ctx, &models.Items[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// drainReleases uninstalls this operator's Helm releases.
+func (r *AgentGatewayPlatformReconciler) drainReleases(ctx context.Context, namespace string) error {
+	for _, releaseName := range []string{
+		RateLimitReleaseName,
+		AgentgatewayReleaseName,
+		AgentgatewayCRDsReleaseName,
+	} {
+		if err := r.uninstallRelease(ctx, namespace, releaseName); err != nil {
 			return err
 		}
 	}

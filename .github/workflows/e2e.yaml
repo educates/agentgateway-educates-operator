@@ -24,7 +24,12 @@ permissions:
 
 jobs:
   kind:
-    name: make ci-e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        # The install this operator owns, and the one it only runs on.
+        target: [ci-e2e, ci-e2e-external]
+    name: make ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -42,7 +47,7 @@ jobs:
           # here only to provide the kind binary and a cached node image.
           install_only: true
 
-      - run: make ci-e2e
+      - run: make ${{ matrix.target }}
 
       # Diagnostics for a failure that will not reproduce locally. Runs only on
       # failure, so a green build stays quiet.

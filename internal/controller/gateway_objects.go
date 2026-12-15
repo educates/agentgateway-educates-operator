@@ -299,11 +299,11 @@ func (r *AgentGatewayPlatformReconciler) ensureGateway(ctx context.Context, plat
 	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: GatewayName}, live)
 	if err == nil {
 		// The Gateway exists. Its spec is not rewritten wholesale on every
-		// pass: doing so would fight anyone who attached an extra listener, and
-		// nothing in this operator's own configuration changes it. Two fields
-		// are exceptions, both because a Gateway created by an earlier build is
+		// pass: doing so would fight anyone who attached an extra listener. Two
+		// fields are written because a Gateway created by an earlier build is
 		// broken without them, see ensureListenerRouteKinds and
-		// ensureGatewayParametersRef.
+		// ensureGatewayParametersRef, and its class because the platform
+		// configures it.
 		if err := r.ensureListenerRouteKinds(ctx, live); err != nil {
 			return err
 		}
@@ -312,7 +312,10 @@ func (r *AgentGatewayPlatformReconciler) ensureGateway(ctx context.Context, plat
 		if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: GatewayName}, live); err != nil {
 			return err
 		}
-		return r.ensureGatewayParametersRef(ctx, live)
+		if err := r.ensureGatewayParametersRef(ctx, live); err != nil {
+			return err
+		}
+		return r.ensureGatewayClass(ctx, live, platform.GatewayClassName())
 	}
 	if !apierrors.IsNotFound(err) {
 		return err
@@ -324,7 +327,7 @@ func (r *AgentGatewayPlatformReconciler) ensureGateway(ctx context.Context, plat
 	gw.SetLabels(map[string]string{ManagedByLabel: ManagedByValue})
 
 	spec := map[string]any{
-		"gatewayClassName": GatewayClassName,
+		"gatewayClassName": platform.GatewayClassName(),
 		"infrastructure": map[string]any{
 			"parametersRef": map[string]any{
 				"group": AgentgatewayGroup,
@@ -429,6 +432,18 @@ func (r *AgentGatewayPlatformReconciler) ensureListenerRouteKinds(ctx context.Co
 	return r.Update(ctx, gw)
 }
 
+// ensureGatewayClass moves an existing Gateway to the class the platform names,
+// the one field of its spec that is configuration.
+func (r *AgentGatewayPlatformReconciler) ensureGatewayClass(ctx context.Context, gw *unstructured.Unstructured, className string) error {
+	if current, _, _ := unstructured.NestedString(gw.Object, "spec", "gatewayClassName"); current == className {
+		return nil
+	}
+	if err := unstructured.SetNestedField(gw.Object, className, "spec", "gatewayClassName"); err != nil {
+		return err
+	}
+	return r.Update(ctx, gw)
+}
+
 // ensureGatewayParametersRef points an existing Gateway at the parameters
 // overlay, so a Gateway created before this operator wrote the ref still gets
 // ClusterIP.
@@ -501,8 +516,8 @@ func (r *AgentGatewayPlatformReconciler) pruneLegacyGateway(ctx context.Context,
 	return nil
 }
 
-// gatewayAPIPresent reports whether the Gateway API CRDs are established, by
-// asking the REST mapper rather than reading CRD objects.
+// kindPresent reports whether a kind's CRD is established, by asking the REST
+// mapper rather than reading CRD objects.
 //
 // A no-match is not taken at face value: the mapper caches, so it reports a
 // miss both when the CRDs are genuinely absent and when they were installed
@@ -511,10 +526,8 @@ func (r *AgentGatewayPlatformReconciler) pruneLegacyGateway(ctx context.Context,
 // `gatewayAPI.install: false` path, where a cluster operator installs Gateway
 // API themselves after this operator is already running, would sit in
 // Installing until someone restarted the pod.
-func (r *AgentGatewayPlatformReconciler) gatewayAPIPresent(_ context.Context) (bool, error) {
-	gk := schema.GroupKind{Group: GatewayAPIGroup, Kind: KindGateway}
-
-	_, err := r.RESTMapper().RESTMapping(gk, GatewayAPIVersion)
+func (r *AgentGatewayPlatformReconciler) kindPresent(gk schema.GroupKind, version string) (bool, error) {
+	_, err := r.RESTMapper().RESTMapping(gk, version)
 	if err == nil {
 		return true, nil
 	}
@@ -528,7 +541,7 @@ func (r *AgentGatewayPlatformReconciler) gatewayAPIPresent(_ context.Context) (b
 	}
 	resetter.Reset()
 
-	if _, err := r.RESTMapper().RESTMapping(gk, GatewayAPIVersion); err != nil {
+	if _, err := r.RESTMapper().RESTMapping(gk, version); err != nil {
 		if meta.IsNoMatchError(err) {
 			return false, nil
 		}

@@ -4,11 +4,10 @@ Date: 2026-09-03
 
 ## Status
 
-Accepted. `provider: ExternalAgentgateway`, the way out offered below to a
-cluster operator who needs a different version, is refused until the operator
-can attach the models to a Gateway it didn't create and protect it with the
-API-key policy and the rate-limit service. A platform that asks for it is never
-`Ready`, and nothing is drained on its behalf.
+Accepted, amended by [ADR-0010](0010-external-installation-own-gateway.md),
+which replaces what this one says about `provider: ExternalAgentgateway`: the
+operator runs on an agentgateway somebody else installed with a Gateway of its
+own, rather than being pointed at one of theirs.
 
 ## Context
 

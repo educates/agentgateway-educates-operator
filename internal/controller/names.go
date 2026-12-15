@@ -1,5 +1,9 @@
 package controller
 
+import (
+	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
+)
+
 // Fixed names for everything this operator creates.
 //
 // Release names are constants rather than derived from the resource, because the
@@ -23,8 +27,9 @@ const (
 const (
 	// GatewayClassName is the GatewayClass agentgateway's own controller
 	// creates, after leader election. This operator waits for it and never
-	// creates it (ADR-0005).
-	GatewayClassName = "agentgateway"
+	// creates it (ADR-0005). A platform on an external installation may name
+	// another, see AgentGatewayPlatform.GatewayClassName.
+	GatewayClassName = agentgatewayv1alpha1.DefaultGatewayClassName
 
 	// GatewayName is the Gateway this operator creates. Creating it is what
 	// causes agentgateway to provision data-plane pods.
