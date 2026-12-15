@@ -1,0 +1,10 @@
+# The platform the external e2e runs against: an agentgateway that is already on
+# the cluster, installed by `make kind-deploy` under names this operator does not
+# use, and a Gateway of the operator's own on it (ADR-0010).
+apiVersion: agentgateway.operators.educates.dev/v1alpha1
+kind: AgentGatewayPlatform
+metadata:
+  name: cluster
+spec:
+  provider: ExternalAgentgateway
+  gatewayAPI: Managed

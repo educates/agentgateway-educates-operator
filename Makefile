@@ -39,6 +39,9 @@ LLM_CREDENTIAL_NAMESPACE ?= agentgateway-system
 KIND_CLUSTER ?= agentgateway-e2e
 KIND_IMG ?= agentgateway-educates-operator:e2e
 E2E_BOOTSTRAP_DIR ?= test/e2e/bootstrap
+# bundled, or external to run on an agentgateway somebody else installed.
+E2E_PROVIDER ?= bundled
+E2E_PLATFORM = $(E2E_BOOTSTRAP_DIR)/platform$(if $(filter external,$(E2E_PROVIDER)),-external).yaml
 
 CHART_DIR ?= charts/agentgateway-educates-operator
 CRD_OUTPUT_DIR ?= $(CHART_DIR)/crds
@@ -309,8 +312,17 @@ kind-deploy: ## Install the chart and bootstrap a platform and catalog in kind.
 		--set image.repository="$(firstword $(subst :, ,$(KIND_IMG)))" \
 		--set image.tag="$(lastword $(subst :, ,$(KIND_IMG)))" \
 		--set image.pullPolicy=IfNotPresent \
+		--set agentgateway.install=$(if $(filter external,$(E2E_PROVIDER)),false,true) \
 		--wait --timeout 5m
-	kubectl apply -f "$(E2E_BOOTSTRAP_DIR)/platform.yaml"
+	@# Somebody else's agentgateway, under names and in a namespace this operator
+	@# does not use. After the chart above, which brings the Gateway API CRDs.
+	@if [ "$(E2E_PROVIDER)" = external ]; then \
+		helm upgrade --install theirs-crds "vendored-charts/agentgateway-crds-$(AGENTGATEWAY_CHART_VERSION).tgz" \
+			--namespace theirs --create-namespace --wait; \
+		helm upgrade --install theirs "vendored-charts/agentgateway-$(AGENTGATEWAY_CHART_VERSION).tgz" \
+			--namespace theirs --wait --timeout 5m; \
+	fi
+	kubectl apply -f "$(E2E_PLATFORM)"
 	@echo "Waiting for the platform to become ready..."
 	kubectl wait --for=condition=Ready agentgatewayplatform/cluster --timeout=10m
 	@# A placeholder credential. The teardown test never makes an upstream call,
@@ -334,6 +346,10 @@ ci-e2e: ## Everything the e2e job runs, in one step so local and CI cannot drift
 	$(MAKE) kind-load
 	$(MAKE) kind-deploy
 	$(MAKE) test-e2e
+
+.PHONY: ci-e2e-external
+ci-e2e-external: ## The e2e on an agentgateway this operator did not install.
+	$(MAKE) ci-e2e E2E_PROVIDER=external LLM_CREDENTIAL_NAMESPACE=agentgateway-educates
 
 ##@ CI
 
