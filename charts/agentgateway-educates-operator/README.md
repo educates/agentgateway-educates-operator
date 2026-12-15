@@ -18,9 +18,9 @@ that grants permissions the creator does not already hold. Any operator that
 installs an RBAC-bearing chart needs this. It is stated here plainly rather than
 buried, because it should be an informed decision (ADR-0005).
 
-If that is not acceptable, install agentgateway yourself and point this operator
-at it with `provider: ExternalAgentgateway`. It then installs nothing and needs
-no such permission.
+There is no way to run this operator without it today. Using an agentgateway you
+installed yourself, which would need no such permission, is
+[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
 
 ### Educates' session-manager needs permission on this operator's kind
 
@@ -130,8 +130,7 @@ custom resource, so both of the above are safe to commit.
 There is deliberately no passthrough of agentgateway chart values: every knob is
 a typed field on the custom resources, mapped by hand. The chart versions are
 compile-time constants in the operator image, so **upgrading agentgateway means
-upgrading this operator**. Users needing a different version use
-`ExternalAgentgateway`.
+upgrading this operator**.
 
 ## Uninstalling
 

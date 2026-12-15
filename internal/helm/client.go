@@ -140,9 +140,24 @@ func (c *Client) Upgrade(ctx context.Context, name string, chrt *Chart, vals map
 	return asRelease(rel)
 }
 
-// Uninstall removes a release. Idempotent: a release that is already gone is
-// not an error, which matters because teardown is retried.
+// Uninstall removes a release this operator owns. Idempotent: a release that is
+// already gone is not an error, which matters because teardown is retried.
+//
+// A release without the ownership marker is left alone and reported as
+// ErrNotOwned. Release names prove nothing: upstream's own quickstart installs
+// agentgateway under the same ones.
 func (c *Client) Uninstall(name string) error {
+	live, err := c.Status(name)
+	if errors.Is(err, ErrReleaseNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !IsOwned(live) {
+		return fmt.Errorf("uninstall helm release %s: %w", name, ErrNotOwned)
+	}
+
 	uninstall := action.NewUninstall(c.cfg)
 	uninstall.IgnoreNotFound = true
 	uninstall.WaitStrategy = kube.HookOnlyStrategy

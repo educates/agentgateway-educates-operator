@@ -102,16 +102,16 @@ func (r *AgentGatewayPlatformReconciler) Reconcile(ctx context.Context, req ctrl
 	}
 
 	platform.Status.ObservedGeneration = platform.Generation
-	platform.Status.GatewayNamespace = platform.GatewayNamespace()
 
 	log.V(1).Info("reconciling platform", "provider", platform.Spec.Provider)
 
-	// An external gateway installs nothing. The operator configures what is
-	// already there and, critically, drains anything it installed previously,
-	// switching away from bundled must not orphan the release.
+	// Before the gateway namespace is recorded: a platform switched to external
+	// still has its registrations, and perhaps its gateway, in the old one.
 	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal {
-		return r.reconcileExternal(ctx, platform)
+		return r.refuseExternal(ctx, platform)
 	}
+
+	platform.Status.GatewayNamespace = platform.GatewayNamespace()
 
 	return r.reconcileBundled(ctx, platform)
 }
@@ -203,44 +203,24 @@ func (r *AgentGatewayPlatformReconciler) reconcileBundled(ctx context.Context, p
 	return ctrl.Result{}, r.updateStatus(ctx, platform)
 }
 
-// reconcileExternal configures a gateway somebody else installed, and drains
-// any bundled release this operator left behind.
-func (r *AgentGatewayPlatformReconciler) reconcileExternal(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
-	ext := platform.Spec.ExternalAgentgateway
-	if ext == nil {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonFailed,
-			"provider is ExternalAgentgateway but spec.externalAgentgateway is not set")
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		return ctrl.Result{}, r.updateStatus(ctx, platform)
-	}
-
-	// Switching to external actively drains the bundled release rather than
-	// orphaning it. This is v4's platform-extras behaviour; its cluster-services
-	// path has the orphaning bug (ADR-0005).
-	if err := r.drainBundled(ctx, platform.GatewayNamespace()); err != nil {
-		log.Error(err, "draining bundled release after switch to external provider")
-		return ctrl.Result{}, err
-	}
-
+// refuseExternal reports that a gateway somebody else installed is not supported
+// yet, and touches nothing.
+//
+// Supporting one takes more than skipping the install: the models have to
+// attach to the Gateway the platform names, and that Gateway needs the API-key
+// policy and the rate-limit service before it may serve them, or it serves them
+// to anyone. Until the operator does that, the catalog waits on a platform that
+// is not ready, so no model is rendered.
+//
+// A bundled gateway installed before the switch is left running. Attendees may
+// be using it, and switching back resumes it.
+func (r *AgentGatewayPlatformReconciler) refuseExternal(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform) (ctrl.Result, error) {
 	setCondition(&platform.Status.Conditions, platform.Generation,
-		agentgatewayv1alpha1.ConditionGatewayAPIReady, metav1.ConditionTrue,
-		agentgatewayv1alpha1.ReasonReady, "Gateway API is the external gateway's concern")
-	setCondition(&platform.Status.Conditions, platform.Generation,
-		agentgatewayv1alpha1.ConditionControlPlaneReady, metav1.ConditionTrue,
-		agentgatewayv1alpha1.ReasonReady, "using an externally installed agentgateway; nothing installed here")
-
-	// Readiness still gates on the referenced Gateway reporting Programmed:
-	// this operator did not install it, but a session cannot work until it
-	// serves traffic.
-	if done, res, err := r.reconcileGatewayReady(ctx, platform, ext.Namespace); !done {
-		return res, err
-	}
-
-	r.markReady(platform, ext.Namespace)
+		agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
+		agentgatewayv1alpha1.ReasonUnsupported,
+		"provider ExternalAgentgateway is not supported yet, so nothing was changed on the cluster; "+
+			"use BundledAgentgateway, and see https://github.com/educates/agentgateway-educates-operator/issues/8")
+	platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
 	return ctrl.Result{}, r.updateStatus(ctx, platform)
 }
 
@@ -409,20 +389,14 @@ func (r *AgentGatewayPlatformReconciler) waitForGatewayClass(ctx context.Context
 // but a LoadBalancer one on a cluster with no load-balancer provider never
 // would, and Programmed plus Deployment is correct for every service type.
 func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, namespace string) (bool, ctrl.Result, error) {
-	gatewayName := GatewayName
-	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal &&
-		platform.Spec.ExternalAgentgateway != nil {
-		gatewayName = platform.Spec.ExternalAgentgateway.GatewayName
-	}
-
 	gw := newGateway()
-	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: gatewayName}, gw)
+	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: GatewayName}, gw)
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 			setCondition(&platform.Status.Conditions, platform.Generation,
 				agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
 				agentgatewayv1alpha1.ReasonWaiting,
-				fmt.Sprintf("Gateway %s/%s does not exist yet", namespace, gatewayName))
+				fmt.Sprintf("Gateway %s/%s does not exist yet", namespace, GatewayName))
 			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
 			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
@@ -433,13 +407,13 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 		setCondition(&platform.Status.Conditions, platform.Generation,
 			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
 			agentgatewayv1alpha1.ReasonWaiting,
-			fmt.Sprintf("Gateway %s/%s has not reported Programmed", namespace, gatewayName))
+			fmt.Sprintf("Gateway %s/%s has not reported Programmed", namespace, GatewayName))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
 		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	// agentgateway names the data-plane Deployment after the Gateway.
-	available, err := r.deploymentAvailable(ctx, namespace, gatewayName)
+	available, err := r.deploymentAvailable(ctx, namespace, GatewayName)
 	if err != nil {
 		return false, ctrl.Result{}, err
 	}
@@ -447,7 +421,7 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 		setCondition(&platform.Status.Conditions, platform.Generation,
 			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
 			agentgatewayv1alpha1.ReasonWaiting,
-			fmt.Sprintf("waiting for the data-plane Deployment %s/%s to become available", namespace, gatewayName))
+			fmt.Sprintf("waiting for the data-plane Deployment %s/%s to become available", namespace, GatewayName))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
 		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
@@ -455,14 +429,14 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 	setCondition(&platform.Status.Conditions, platform.Generation,
 		agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionTrue,
 		agentgatewayv1alpha1.ReasonReady,
-		fmt.Sprintf("Gateway %s/%s is programmed and its data plane is available", namespace, gatewayName))
+		fmt.Sprintf("Gateway %s/%s is programmed and its data plane is available", namespace, GatewayName))
 	return true, ctrl.Result{}, nil
 }
 
 // markReady sets the summary condition and publishes the gateway URL other
 // resources read.
 func (r *AgentGatewayPlatformReconciler) markReady(platform *agentgatewayv1alpha1.AgentGatewayPlatform, namespace string) {
-	platform.Status.GatewayURL = r.gatewayURL(platform, namespace)
+	platform.Status.GatewayURL = gatewayURL(namespace)
 	platform.Status.GatewayNamespace = namespace
 	platform.Status.Phase = agentgatewayv1alpha1.PlatformReady
 
@@ -473,15 +447,7 @@ func (r *AgentGatewayPlatformReconciler) markReady(platform *agentgatewayv1alpha
 
 // gatewayURL is the in-cluster address sessions use. Nothing outside the cluster
 // reaches the data plane, so this is always a cluster-local DNS name.
-func (r *AgentGatewayPlatformReconciler) gatewayURL(platform *agentgatewayv1alpha1.AgentGatewayPlatform, namespace string) string {
-	if platform.Spec.Provider == agentgatewayv1alpha1.ProviderExternal &&
-		platform.Spec.ExternalAgentgateway != nil {
-		if platform.Spec.ExternalAgentgateway.GatewayURL != "" {
-			return platform.Spec.ExternalAgentgateway.GatewayURL
-		}
-		return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d",
-			platform.Spec.ExternalAgentgateway.GatewayName, namespace, GatewayPort)
-	}
+func gatewayURL(namespace string) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", GatewayName, namespace, GatewayPort)
 }
 

@@ -18,8 +18,9 @@ const (
 	// The default.
 	ProviderBundled AgentGatewayProvider = "BundledAgentgateway"
 
-	// ProviderExternal means the gateway is installed by someone else. This
-	// operator configures it and never upgrades, uninstalls, or takes it over.
+	// ProviderExternal means the gateway is installed by someone else. Not
+	// supported yet: a platform that asks for it is never Ready, and this
+	// operator changes nothing on its behalf.
 	ProviderExternal AgentGatewayProvider = "ExternalAgentgateway"
 )
 
@@ -134,7 +135,8 @@ type RateLimitSpec struct {
 // AgentGatewayPlatformSpec declares the running gateway.
 type AgentGatewayPlatformSpec struct {
 	// Provider selects whether this operator installs the gateway or configures
-	// one that already exists.
+	// one that already exists. ExternalAgentgateway is not supported yet: a
+	// platform that asks for it is never Ready.
 	// +kubebuilder:default=BundledAgentgateway
 	// +optional
 	Provider AgentGatewayProvider `json:"provider,omitempty"`
