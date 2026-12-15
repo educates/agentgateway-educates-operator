@@ -10,14 +10,14 @@ metadata:
   name: cluster
 spec:
   models:
-  - baseURL: http://ollama.educates.test:11434
+  - baseURL: http://ollama.educates.test:11434/v1
     credentialRef:
       key: api-key
       name: agentgateway-provider-credentials
     model: llama3.2:latest
     name: fast
     provider: Ollama
-  - baseURL: http://ollama.educates.test:11434
+  - baseURL: http://ollama.educates.test:11434/v1
     credentialRef:
       key: api-key
       name: agentgateway-provider-credentials

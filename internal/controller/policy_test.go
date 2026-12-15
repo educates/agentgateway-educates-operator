@@ -21,8 +21,8 @@ var _ = Describe("renderPolicySpec", func() {
 	Describe("the upstream request timeout", func() {
 		// A reasoning model served locally can take well over a minute for one
 		// reply, past agentgateway's own default. The attendee then sees
-		// "upstream call failed: connection closed before message completed",
-		// which reads like a broken gateway rather than a slow model.
+		// "upstream call failed", which reads like a broken gateway rather
+		// than a slow model.
 		It("is written when the catalog asks for one", func() {
 			spec := renderPolicySpec(agentgatewayv1alpha1.FailClosed, "agentgateway-system", "180s", string(agentgatewayv1alpha1.DefaultBudgetWindow), agentgatewayv1alpha1.DefaultTokenBudget)
 

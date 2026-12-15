@@ -246,15 +246,19 @@ spec:
 ```
 
 A reasoning model served by Ollama on a laptop can take minutes over a single
-reply, and past the default the attendee sees `upstream call failed: connection
-closed before message completed`, which reads like a broken gateway rather
-than a slow model. The value is a Go duration (`90s`, `3m`); anything else is
+reply, and past the default the attendee sees `upstream call failed`, which
+reads like a broken gateway rather than a slow model. The value is a Go duration (`90s`, `3m`); anything else is
 rejected when you apply the catalog. It applies to every model in the catalog,
 since one policy governs the Gateway.
 
 Supported providers: Anthropic, Azure, Baseten, Bedrock, Cerebras, Cohere,
 Deepinfra, Deepseek, Fireworks, Gemini, Groq, Huggingface, Mistral, Ollama,
 OpenAI, Openrouter, TogetherAI, VertexAI, XAI. Ollama also requires `baseURL`.
+
+`baseURL` is the complete base address, API path included. agentgateway appends
+only the operation, so write `http://<your-ollama>:11434/v1`, not
+`http://<your-ollama>:11434`. Without the path the request is sent under `/`,
+where Ollama does not serve its OpenAI-compatible API.
 
 A ready-to-adapt catalog, with commented OpenAI and Ollama variants, is in
 [`sample-workshop/catalog/`](../sample-workshop/catalog/agentgatewaycatalog.yaml).
@@ -630,11 +634,19 @@ Their budget is exhausted. Budgets are per session; a new session gets a new
 one. Note that rate limiting runs *before* prompt guards, so requests rejected
 by a guardrail still consume budget.
 
-### An attendee gets `upstream call failed: connection closed before message completed`
+### An attendee gets `upstream call failed`
 
-The model took longer to answer than the gateway was willing to wait. Common
-with a reasoning model served locally: it is working, just slowly, and nothing
-in the platform or catalog status reports a problem.
+The gateway reached for the model and got no usable answer. It tells the client
+nothing more than that, and logs the cause:
+
+```console
+kubectl logs -n agentgateway-system deploy/agentgateway-educates --tail=50
+```
+
+`connection closed before message completed` there means the model took longer
+to answer than the gateway was willing to wait. Common with a reasoning model
+served locally: it is working, just slowly, and nothing in the platform or
+catalog status reports a problem.
 
 Confirm by calling the provider directly, bypassing the gateway, and timing it:
 
