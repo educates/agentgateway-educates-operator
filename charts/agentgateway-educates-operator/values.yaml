@@ -29,6 +29,14 @@ affinity: {}
 leaderElection:
   enabled: true
 
+# -- Permission to install agentgateway, which the default platform needs and
+# which is approximately cluster-admin equivalent: it includes bind and escalate
+# on ClusterRoles. Set to false only for a platform with
+# `provider: ExternalAgentgateway`, which runs on an agentgateway that is already
+# on the cluster.
+agentgateway:
+  install: true
+
 # -- Gateway API CRDs. The operator's AgentGatewayPlatform gates on these being
 # present; installing them here rather than from a reconcile keeps a static,
 # versioned artefact out of the reconcile path. Set to false when an ingress

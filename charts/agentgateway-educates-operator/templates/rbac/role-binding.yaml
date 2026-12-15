@@ -14,6 +14,27 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "agentgateway-educates-operator.fullname" . }}
     namespace: {{ .Release.Namespace }}
+{{- if .Values.agentgateway.install }}
+---
+# What installing agentgateway takes, bind and escalate among them. Generated
+# from the markers in internal/helm/rbac.go into files/rbac-installer/role.yaml.
+{{ .Files.Get "files/rbac-installer/role.yaml" | trimPrefix "---\n" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "agentgateway-educates-operator.fullname" . }}-installer
+  labels:
+    {{- include "agentgateway-educates-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agentgateway-operator-installer
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "agentgateway-educates-operator.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 # Leader election needs write access to a Lease in the operator's own namespace.
 # Namespaced rather than cluster-wide, because that is all it needs.

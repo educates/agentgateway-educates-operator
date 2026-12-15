@@ -18,9 +18,14 @@ that grants permissions the creator does not already hold. Any operator that
 installs an RBAC-bearing chart needs this. It is stated here plainly rather than
 buried, because it should be an informed decision (ADR-0005).
 
-There is no way to run this operator without it today. Using an agentgateway you
-installed yourself, which would need no such permission, is
-[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
+If that is not acceptable, install agentgateway yourself, install this chart with
+`agentgateway.install=false`, and declare the platform with
+`provider: ExternalAgentgateway`. The operator then runs on your installation and
+holds neither permission (ADR-0010).
+
+It is still highly privileged. It reads and writes Secrets in every namespace,
+because each attendee's key goes into their workshop's own namespace, and it
+creates Deployments.
 
 ### Educates' session-manager needs permission on this operator's kind
 
@@ -123,6 +128,7 @@ custom resource, so both of the above are safe to commit.
 | `development.imageRegistry` | `{}` | `{host, namespace}`, to override just the registry prefix. |
 | `imagePullSecrets` | `[]` | Pull secrets for a private registry. |
 | `leaderElection.enabled` | `true` | Prevents two overlapping pods converging during a rollout. |
+| `agentgateway.install` | `true` | Permission to install agentgateway. Set `false` only with `provider: ExternalAgentgateway`. |
 | `gatewayAPI.install` | `true` | Set `false` when an ingress controller already owns the Gateway API CRDs. |
 | `resources` | `{}` | Container resources. |
 | `nodeSelector`, `tolerations`, `affinity` | `{}` | Scheduling. |
@@ -130,7 +136,8 @@ custom resource, so both of the above are safe to commit.
 There is deliberately no passthrough of agentgateway chart values: every knob is
 a typed field on the custom resources, mapped by hand. The chart versions are
 compile-time constants in the operator image, so **upgrading agentgateway means
-upgrading this operator**.
+upgrading this operator**. A cluster that needs another version installs it
+itself and uses `provider: ExternalAgentgateway`.
 
 ## Uninstalling
 

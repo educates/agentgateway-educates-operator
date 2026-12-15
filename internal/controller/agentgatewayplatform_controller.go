@@ -55,18 +55,12 @@ type AgentGatewayPlatformReconciler struct {
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewayplatforms/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewayplatforms/finalizers,verbs=update
 
-// The operator installs agentgateway's charts, which ship their own RBAC.
-// Kubernetes forbids creating a role granting permissions the creator lacks, so
-// this operator needs bind and escalate on ClusterRoles, approximately
-// cluster-admin equivalent, and stated plainly in the chart's README (ADR-0005).
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles;clusterrolebindings;roles;rolebindings,verbs=get;list;watch;create;update;patch;delete;bind;escalate
-// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch;create;update;patch;delete
+// What installing agentgateway itself takes, bind and escalate among them, is a
+// role of its own, see internal/helm/rbac.go.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=serviceaccounts;services;configmaps,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services;configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 
 // The Educates cluster config is read as an input contract and never written.
 // Read-only, and only its status (the v4 contract), so a missing CRD is

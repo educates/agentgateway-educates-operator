@@ -43,6 +43,9 @@ E2E_BOOTSTRAP_DIR ?= test/e2e/bootstrap
 CHART_DIR ?= charts/agentgateway-educates-operator
 CRD_OUTPUT_DIR ?= $(CHART_DIR)/crds
 RBAC_OUTPUT_DIR ?= $(CHART_DIR)/templates/rbac
+# Outside templates/, because the chart renders it only when agentgateway.install
+# is true and controller-gen cannot write a condition.
+INSTALLER_RBAC_OUTPUT_DIR ?= $(CHART_DIR)/files/rbac-installer
 
 LOCALBIN ?= $(shell pwd)/bin
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
@@ -78,10 +81,13 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate CRDs and RBAC into the Helm chart.
-	@mkdir -p "$(CRD_OUTPUT_DIR)" "$(RBAC_OUTPUT_DIR)"
+	@mkdir -p "$(CRD_OUTPUT_DIR)" "$(RBAC_OUTPUT_DIR)" "$(INSTALLER_RBAC_OUTPUT_DIR)"
 	"$(CONTROLLER_GEN)" \
-		crd paths="./..." output:crd:artifacts:config="$(CRD_OUTPUT_DIR)" \
-		rbac:roleName=agentgateway-operator-manager output:rbac:artifacts:config="$(RBAC_OUTPUT_DIR)"
+		crd paths="./api/..." output:crd:artifacts:config="$(CRD_OUTPUT_DIR)"
+	"$(CONTROLLER_GEN)" \
+		rbac:roleName=agentgateway-operator-manager paths="./internal/controller/..." output:rbac:artifacts:config="$(RBAC_OUTPUT_DIR)"
+	"$(CONTROLLER_GEN)" \
+		rbac:roleName=agentgateway-operator-installer paths="./internal/helm/..." output:rbac:artifacts:config="$(INSTALLER_RBAC_OUTPUT_DIR)"
 
 .PHONY: generate
 generate: controller-gen ## Generate DeepCopy implementations.
@@ -337,7 +343,7 @@ ci-operator: ## Everything CI runs, in one step so local and CI cannot drift.
 	go vet ./...
 	go build ./...
 	$(MAKE) manifests
-	@git diff --exit-code -- $(CRD_OUTPUT_DIR) $(RBAC_OUTPUT_DIR) \
+	@git diff --exit-code -- $(CRD_OUTPUT_DIR) $(RBAC_OUTPUT_DIR) $(INSTALLER_RBAC_OUTPUT_DIR) \
 		|| { echo "ERROR: generated CRDs/RBAC drifted. Run 'make manifests' and commit."; exit 1; }
 	$(MAKE) generate
 	@git diff --exit-code -- api \
