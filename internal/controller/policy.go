@@ -117,7 +117,9 @@ const unpricedRequestMicroDollars = 1000
 // Ollama model with a rates entry yields has(llm.cost)==true and a total that
 // truncates to 0, so the ternary alone was not enough.
 func costExpression() string {
-	priced := `int(llm.cost.total * ` + strconv.Itoa(MicroDollarsPerDollar) + `)`
+	// A float literal: CEL has no arithmetic between a float and an integer, and
+	// the cost is a float.
+	priced := `int(llm.cost.total * ` + strconv.Itoa(MicroDollarsPerDollar) + `.0)`
 	fallback := strconv.Itoa(unpricedRequestMicroDollars)
 	return `has(llm.cost) ? ` +
 		`(` + priced + ` > 0 ? ` + priced + ` : ` + fallback + `) : ` +

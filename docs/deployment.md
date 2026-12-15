@@ -430,11 +430,14 @@ expression fails to evaluate, logging at debug level only, with no feedback path
 back to this operator, and the token descriptor uses no expression at all so it
 cannot be skipped.
 
-Pricing comes from agentgateway's own built-in model cost catalog. This project
-maintains no pricing data. A request whose provider does not report a cost that
-can be priced is charged a flat pessimistic fallback of $0.001 rather than
+Pricing comes from agentgateway's own built-in model cost catalog, which covers
+the common models of OpenAI, Anthropic, Gemini, VertexAI, Bedrock and Azure
+among others. This project maintains no pricing data. A request to a model it
+has no price for is charged a flat pessimistic fallback of $0.001 rather than
 nothing, since charging nothing for an unpriced model would turn it into an
-unmetered one.
+unmetered one. At agentgateway 1.8.1 that is every model reached through Ollama
+or Openrouter, so there a cost budget limits the number of requests rather than
+what they cost: use a token budget instead.
 
 Left unset everywhere, no cost ceiling applies and only the token budget
 enforces. The resolved value appears on the grant:
