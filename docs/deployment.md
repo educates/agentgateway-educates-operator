@@ -461,6 +461,27 @@ $ kubectl get agentgatewaysession ws-001 -n educates-labs-w01 \
 50000
 ```
 
+### Seeing what a session spent
+
+The gateway logs every request it serves, and each entry carries a `session`
+field naming the session whose key made it, beside the model and the token
+counts:
+
+```console
+kubectl logs -n agentgateway-system deploy/agentgateway-educates | grep 'session="ws-001"'
+```
+
+`agw.ai.original_model` is the catalog name the attendee asked for and
+`gen_ai.request.model` the provider's own. `gen_ai.usage.input_tokens` and
+`gen_ai.usage.output_tokens` are what the request cost in tokens. A request refused for a missing or unknown key has
+no session to name, so it carries no `session` field.
+
+The field comes from the operator's own policy, and agentgateway does not merge
+access log settings across policies: when two set them on one Gateway, the older
+policy wins outright. An `AgentgatewayPolicy` of yours that sets
+`frontend.accessLog` on this Gateway, to export logs over OTLP for instance, is
+therefore ignored if it was created after the operator's.
+
 ## Exposing the gateway UI
 
 agentgateway serves a debugging UI at `/ui` on port 15000 of the data plane,
