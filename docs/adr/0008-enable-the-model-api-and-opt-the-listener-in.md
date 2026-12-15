@@ -8,8 +8,11 @@ Accepted. The first half of the decision is moot since agentgateway 1.6, which
 serves the `AgentgatewayModel` API unconditionally and dropped the
 `agentgatewayModels.enabled` chart value, so the operator no longer sets it.
 The second half, naming the kind on the listener, still holds: models remain
-opt-in per listener at 1.8.1. `AgentgatewayModel` also carries a status there,
-reporting its parents, where 1.5.0 wrote none.
+opt-in per listener at 1.8.1.
+
+The catalog now reads each model's status, so this failure is no longer silent:
+it sets `ModelsAccepted=False` with the gateway's own reason, and `Ready=False`
+when no model is served.
 
 ## Context
 
@@ -26,10 +29,10 @@ was `Accepted` and `Programmed` with `ResolvedRefs=True`, and both
 symptom in the whole cluster was `attachedRoutes: 0` on the listener, and an
 empty `status` on each model.
 
-The empty status is a dead end by design: agentgateway v1.5.0 does not write
-status back to `AgentgatewayModel` at all, so a model that failed to attach
-looks exactly like one serving traffic. There is no condition anywhere that
-reports this failure.
+The empty status was itself a symptom, of the first cause below. agentgateway
+reports on every model it processes, and with the API off it processes none. A
+model refused only by its listener does say so, with `Accepted=False` and the
+reason `NotAllowedByListeners`.
 
 Two independent causes, both defaults.
 
@@ -100,6 +103,10 @@ The diagnostic worth keeping, since the Gateway's conditions do not report this
 failure:
 
 ```sh
+# What does the gateway say about the models?
+kubectl get agentgatewaycatalog cluster \
+  -o jsonpath='{.status.conditions[?(@.type=="ModelsAccepted")].message}'
+
 # Does the listener accept the kind? Must list AgentgatewayModel.
 kubectl get gateway agentgateway-educates -n agentgateway-system \
   -o jsonpath='{.status.listeners[0].supportedKinds}'
