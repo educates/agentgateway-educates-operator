@@ -119,7 +119,7 @@ From the OCI registry, pinning a version:
 ```console
 helm install agentgateway-educates-operator \
   oci://ghcr.io/educates/charts/agentgateway-educates-operator \
-  --version 0.1.1 \
+  --version 0.1.2 \
   --namespace educates --create-namespace
 ```
 
@@ -127,7 +127,7 @@ Or from a release tarball, if you prefer to inspect it first:
 
 ```console
 helm install agentgateway-educates-operator \
-  ./agentgateway-educates-operator-0.1.1.tgz \
+  ./agentgateway-educates-operator-0.1.2.tgz \
   --namespace educates --create-namespace
 ```
 
@@ -722,31 +722,31 @@ installed elsewhere needs it changed to match.
 
 ## Upgrading
 
+Apply the new version's CRDs first, then upgrade the chart:
+
 ```console
+helm show crds oci://ghcr.io/educates/charts/agentgateway-educates-operator \
+  --version <new> | kubectl apply --server-side --force-conflicts -f -
+
 helm upgrade agentgateway-educates-operator \
   oci://ghcr.io/educates/charts/agentgateway-educates-operator \
   --version <new> --namespace educates
 ```
 
-Two things to know.
+Helm installs the CRDs in a chart's `crds/` directory and never upgrades them,
+so the first command is yours to run. It is harmless when they haven't changed.
+In this order, because the upgrade restarts the operator, which then reads every
+object with the new fields. The Gateway API CRDs are templated rather than in
+`crds/`, so `helm upgrade` takes care of those (ADR-0006).
 
 **Upgrading the operator upgrades agentgateway.** The chart versions are
 compile-time constants in the operator image (ADR-0005), so a new operator
 release may converge agentgateway to a new version on its next reconcile.
 Release notes call this out when it happens.
 
-**CRDs in `crds/` are not upgraded by Helm.** If a release changes the
-operator's own CRD schemas, apply them by hand:
-
-```console
-kubectl apply -f https://raw.githubusercontent.com/educates/agentgateway-educates-operator/<tag>/charts/agentgateway-educates-operator/crds/
-```
-
-The Gateway API CRDs are templated rather than in `crds/`, so those *are*
-upgraded by `helm upgrade` (ADR-0006).
-
 Existing sessions keep working across an operator upgrade: their keys are
-already minted and registered, and reconcile is idempotent.
+already minted and registered, and reconcile is idempotent. A running session
+keeps the environment variables it started with.
 
 ## Uninstalling
 
