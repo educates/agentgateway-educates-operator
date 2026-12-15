@@ -46,10 +46,10 @@ agentgateway's Helm charts, those charts ship their own RBAC, and Kubernetes
 forbids creating a role granting permissions the creator does not hold
 (ADR-0005).
 
-If that is unacceptable in your cluster, install agentgateway yourself and set
-`provider: ExternalAgentgateway` on the platform. The operator then installs
-nothing and needs no such permission. See
-[the chart reference](../charts/agentgateway-educates-operator/README.md#before-you-install-this-operator-can-escalate-privileges).
+There is no way to run the operator without it today: using an agentgateway you
+installed yourself is
+[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
+See [the chart reference](../charts/agentgateway-educates-operator/README.md#before-you-install-this-operator-can-escalate-privileges).
 
 ## Gateway API: choose a path
 
@@ -163,16 +163,17 @@ spec:
 charts embedded in its own image (ADR-0005). Upgrading agentgateway means
 upgrading this operator; that coupling is deliberate.
 
-To use a gateway you installed yourself:
+The other value, `ExternalAgentgateway`, is for a gateway you installed yourself
+and is
+[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
+A platform that sets it reports `Ready=False` with the reason `Unsupported`, and
+the operator changes nothing on the cluster.
 
-```yaml
-spec:
-  provider: ExternalAgentgateway
-  gatewayAPI: Existing
-  externalAgentgateway:
-    namespace: my-gateway-ns
-    gatewayName: my-gateway
-```
+If the cluster already has an agentgateway installed as upstream's quickstart
+does, the platform reports `ReleaseConflict` and installs nothing: both use the
+release names `agentgateway` and `agentgateway-crds` in `agentgateway-system`.
+Deleting the platform leaves that installation as it was. The operator removes
+only the Helm releases, objects and namespace it created.
 
 Installation is ordered and each step gates the next: Gateway API CRDs →
 agentgateway CRDs → control plane → GatewayClass → Gateway → policy →
@@ -618,6 +619,7 @@ those releases behind with nothing left to drain them.
 
 Left behind on purpose:
 
+- **The gateway namespace**, if it existed before the platform did.
 - **The operator's own CRDs**, in `crds/`, Helm never removes those.
 - **The Gateway API CRDs**, by an explicit `resource-policy: keep`. Removing
   Gateway API from under an ingress controller that adopted it would be worse

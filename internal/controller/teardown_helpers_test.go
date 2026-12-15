@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -97,4 +98,33 @@ func cleanupGatewayObjectsIn(namespace string) {
 	_ = k8sClient.Delete(ctx, gwc)
 
 	_ = k8sClient.DeleteAllOf(ctx, &appsv1.Deployment{}, client.InNamespace(namespace))
+}
+
+// createExternalPlatform creates a platform that names somebody else's gateway.
+func createExternalPlatform(namespace, gatewayName string) {
+	GinkgoHelper()
+
+	Expect(k8sClient.Create(ctx, &agentgatewayv1alpha1.AgentGatewayPlatform{
+		ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
+		Spec: agentgatewayv1alpha1.AgentGatewayPlatformSpec{
+			Provider: agentgatewayv1alpha1.ProviderExternal,
+			ExternalAgentgateway: &agentgatewayv1alpha1.ExternalAgentgatewaySpec{
+				Namespace:   namespace,
+				GatewayName: gatewayName,
+			},
+		},
+	})).To(Succeed())
+}
+
+// deletePlatformAndWait deletes the platform and waits for its teardown.
+func deletePlatformAndWait() {
+	GinkgoHelper()
+
+	Expect(k8sClient.Delete(ctx, getPlatform())).To(Succeed())
+	Eventually(func() bool {
+		err := k8sClient.Get(ctx,
+			types.NamespacedName{Name: agentgatewayv1alpha1.SingletonName},
+			&agentgatewayv1alpha1.AgentGatewayPlatform{})
+		return apierrors.IsNotFound(err)
+	}, pollTimeout, pollInterval).Should(BeTrue())
 }

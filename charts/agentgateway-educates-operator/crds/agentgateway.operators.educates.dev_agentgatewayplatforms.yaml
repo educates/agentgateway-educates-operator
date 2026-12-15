@@ -130,7 +130,8 @@ spec:
                 default: BundledAgentgateway
                 description: |-
                   Provider selects whether this operator installs the gateway or configures
-                  one that already exists.
+                  one that already exists. ExternalAgentgateway is not supported yet: a
+                  platform that asks for it is never Ready.
                 enum:
                 - BundledAgentgateway
                 - ExternalAgentgateway

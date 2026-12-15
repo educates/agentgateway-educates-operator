@@ -1,6 +1,7 @@
 package helm
 
 import (
+	"errors"
 	"testing"
 
 	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
@@ -316,5 +317,37 @@ func TestChartVersion(t *testing.T) {
 	chrt := &chartv2.Chart{Metadata: &chartv2.Metadata{Version: "1.5.0"}}
 	if got := chartVersion(chrt); got != "1.5.0" {
 		t.Errorf("chartVersion() = %q, want 1.5.0", got)
+	}
+}
+
+// Upstream's quickstart uses the release names this operator does, so an
+// uninstall by name alone would remove somebody else's gateway and its CRDs.
+func TestUninstallRefusesReleaseNotOwned(t *testing.T) {
+	client, err := NewMemoryClient("agentgateway-system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chrt := &chartv2.Chart{Metadata: &chartv2.Metadata{Name: "agentgateway", Version: "1.8.1"}}
+	if err := client.SeedRelease("theirs", 1, releasecommon.StatusDeployed, chrt, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SeedRelease("ours", 1, releasecommon.StatusDeployed, chrt, nil, ownerLabels()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.Uninstall("theirs"); !errors.Is(err, ErrNotOwned) {
+		t.Errorf("Uninstall of an unowned release: got %v, want ErrNotOwned", err)
+	}
+	if _, err := client.Status("theirs"); err != nil {
+		t.Errorf("the unowned release must survive: %v", err)
+	}
+	if err := client.Uninstall("ours"); err != nil {
+		t.Errorf("Uninstall of an owned release: %v", err)
+	}
+	if _, err := client.Status("ours"); !errors.Is(err, ErrReleaseNotFound) {
+		t.Errorf("the owned release must be gone, got %v", err)
+	}
+	if err := client.Uninstall("absent"); err != nil {
+		t.Errorf("Uninstall of an absent release must succeed: %v", err)
 	}
 }

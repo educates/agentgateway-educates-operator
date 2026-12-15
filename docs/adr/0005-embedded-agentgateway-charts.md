@@ -4,7 +4,11 @@ Date: 2026-09-03
 
 ## Status
 
-Accepted
+Accepted. `provider: ExternalAgentgateway`, the way out offered below to a
+cluster operator who needs a different version, is refused until the operator
+can attach the models to a Gateway it didn't create and protect it with the
+API-key policy and the rate-limit service. A platform that asks for it is never
+`Ready`, and nothing is drained on its behalf.
 
 ## Context
 

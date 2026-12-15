@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -275,86 +276,146 @@ var _ = Describe("AgentGatewayPlatform teardown and provider switching", func() 
 		})
 	})
 
-	Describe("switching the provider to external", func() {
-		// v4's cluster-services path orphans a release when its provider is
-		// switched away; its platform-extras path drains. This operator drains,
-		// which is what "disabling something actually removes it" means.
-		It("uninstalls the bundled release rather than orphaning it", func() {
+	// Upstream's own quickstart installs agentgateway under the release names
+	// this operator uses, into the namespace it uses by default, so the
+	// releases found there may well be somebody else's.
+	Describe("an agentgateway somebody else installed", func() {
+		var hc *helm.Client
+
+		BeforeEach(func() {
+			ensureNamespaceExists(namespace)
+
+			var err error
+			hc, err = helmFac.For(namespace)
+			Expect(err).NotTo(HaveOccurred())
+			crds, err := vendoredcharts.AgentgatewayCRDs()
+			Expect(err).NotTo(HaveOccurred())
+			controlPlane, err := vendoredcharts.Agentgateway()
+			Expect(err).NotTo(HaveOccurred())
+
+			// No ownership label, as any other Helm client would leave it.
+			Expect(hc.SeedRelease(AgentgatewayCRDsReleaseName, 1,
+				releasecommon.StatusDeployed, crds, map[string]any{}, nil)).To(Succeed())
+			Expect(hc.SeedRelease(AgentgatewayReleaseName, 1,
+				releasecommon.StatusDeployed, controlPlane, map[string]any{}, nil)).To(Succeed())
+		})
+
+		expectUntouched := func() {
+			GinkgoHelper()
+			for _, name := range []string{AgentgatewayReleaseName, AgentgatewayCRDsReleaseName} {
+				_, err := hc.Status(name)
+				Expect(err).NotTo(HaveOccurred(), "release %s must survive", name)
+			}
+			ns := &corev1.Namespace{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: namespace}, ns)).To(Succeed())
+			Expect(ns.DeletionTimestamp).To(BeNil(), "a namespace this operator did not create must survive")
+		}
+
+		It("survives a platform that refused to take it over and is then deleted", func() {
+			createPlatformIn(namespace)
+			Eventually(func() string {
+				return conditionReason(agentgatewayv1alpha1.ConditionControlPlaneReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonReleaseConflict))
+
+			deletePlatformAndWait()
+			expectUntouched()
+		})
+
+		It("survives a platform that names it as external", func() {
+			createExternalPlatform(namespace, "my-gateway")
+			Eventually(func() string {
+				return conditionReason(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonUnsupported))
+			expectUntouched()
+
+			deletePlatformAndWait()
+			expectUntouched()
+		})
+
+		It("keeps a Gateway that only shares this operator's name for one", func() {
+			gw := newGateway()
+			gw.SetName(GatewayName)
+			gw.SetNamespace(namespace)
+			Expect(unstructured.SetNestedMap(gw.Object, map[string]any{
+				"gatewayClassName": GatewayClassName,
+				"listeners": []any{map[string]any{
+					"name": "llm", "port": int64(4000), "protocol": "HTTP",
+				}},
+			}, "spec")).To(Succeed())
+			Expect(k8sClient.Create(ctx, gw)).To(Succeed())
+
+			createPlatformIn(namespace)
+			Eventually(func() string {
+				return conditionReason(agentgatewayv1alpha1.ConditionControlPlaneReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonReleaseConflict))
+
+			deletePlatformAndWait()
+			Expect(k8sClient.Get(ctx,
+				types.NamespacedName{Namespace: namespace, Name: GatewayName}, newGateway())).To(Succeed())
+		})
+	})
+
+	Describe("the external provider", func() {
+		// Refused rather than half-done: the models would attach to a Gateway
+		// this operator names, and nothing would ask for a participant key.
+		It("is refused, with a message that says what to use instead", func() {
+			createExternalPlatform(namespace, "someone-elses-gateway")
+
+			Eventually(func() string {
+				return conditionReason(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonUnsupported))
+			Expect(conditionMessage(agentgatewayv1alpha1.ConditionReady)).To(ContainSubstring("BundledAgentgateway"))
+			Expect(getPlatform().Status.Phase).To(Equal(agentgatewayv1alpha1.PlatformFailed))
+
+			// No address, so nothing downstream can proceed on one.
+			Expect(getPlatform().Status.GatewayURL).To(BeEmpty())
+		})
+
+		// A mistaken switch must cost nothing: attendees with a key are using
+		// the bundled gateway.
+		It("leaves a running bundled gateway alone, and resumes when switched back", func() {
 			createPlatformIn(namespace)
 			driveToReadyIn(namespace)
-
 			Eventually(func() metav1.ConditionStatus {
 				return conditionStatus(agentgatewayv1alpha1.ConditionReady)
 			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
 
 			hc, err := helmFac.For(namespace)
 			Expect(err).NotTo(HaveOccurred())
+
+			switchTo := func(provider agentgatewayv1alpha1.AgentGatewayProvider) {
+				GinkgoHelper()
+				Eventually(func() error {
+					platform := getPlatform()
+					platform.Spec.Provider = provider
+					platform.Spec.ExternalAgentgateway = &agentgatewayv1alpha1.ExternalAgentgatewaySpec{
+						Namespace: "somewhere-else", GatewayName: "someone-elses-gateway",
+					}
+					return k8sClient.Update(ctx, platform)
+				}, pollTimeout, pollInterval).Should(Succeed())
+			}
+
+			switchTo(agentgatewayv1alpha1.ProviderExternal)
+			Eventually(func() string {
+				return conditionReason(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonUnsupported))
 			Expect(hc.Status(AgentgatewayReleaseName)).Error().NotTo(HaveOccurred())
+			Expect(getPlatform().Status.GatewayNamespace).To(Equal(namespace),
+				"registrations are still in the bundled gateway's namespace")
 
-			// The cluster operator points the platform at a gateway they run.
-			platform := getPlatform()
-			platform.Spec.Provider = agentgatewayv1alpha1.ProviderExternal
-			platform.Spec.ExternalAgentgateway = &agentgatewayv1alpha1.ExternalAgentgatewaySpec{
-				Namespace:   namespace,
-				GatewayName: "someone-elses-gateway",
-			}
-			Expect(k8sClient.Update(ctx, platform)).To(Succeed())
-
-			Eventually(func() error {
-				_, err := hc.Status(AgentgatewayReleaseName)
-				return err
-			}, pollTimeout, pollInterval).Should(MatchError(helm.ErrReleaseNotFound),
-				"switching to external must drain the bundled release, not orphan it")
-
-			Eventually(func() error {
-				_, err := hc.Status(AgentgatewayCRDsReleaseName)
-				return err
-			}, pollTimeout, pollInterval).Should(MatchError(helm.ErrReleaseNotFound))
-		})
-
-		It("installs nothing at all when the provider is external from the start", func() {
-			platform := &agentgatewayv1alpha1.AgentGatewayPlatform{
-				ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
-				Spec: agentgatewayv1alpha1.AgentGatewayPlatformSpec{
-					Provider: agentgatewayv1alpha1.ProviderExternal,
-					ExternalAgentgateway: &agentgatewayv1alpha1.ExternalAgentgatewaySpec{
-						Namespace:   namespace,
-						GatewayName: "someone-elses-gateway",
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, platform)).To(Succeed())
-
-			// It should be waiting on the referenced Gateway, which does not
-			// exist, and must never have installed anything of its own.
+			switchTo(agentgatewayv1alpha1.ProviderBundled)
 			Eventually(func() metav1.ConditionStatus {
-				return conditionStatus(agentgatewayv1alpha1.ConditionControlPlaneReady)
+				return conditionStatus(agentgatewayv1alpha1.ConditionReady)
 			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
 
-			hc, err := helmFac.For(namespace)
-			Expect(err).NotTo(HaveOccurred())
-
-			Consistently(func() error {
-				_, err := hc.Status(AgentgatewayReleaseName)
-				return err
-			}, 2*time.Second, pollInterval).Should(MatchError(helm.ErrReleaseNotFound),
-				"an external provider must install nothing")
-		})
-
-		It("reports a clear failure when the external provider has no reference", func() {
-			platform := &agentgatewayv1alpha1.AgentGatewayPlatform{
-				ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
-				Spec: agentgatewayv1alpha1.AgentGatewayPlatformSpec{
-					Provider: agentgatewayv1alpha1.ProviderExternal,
-				},
-			}
-			Expect(k8sClient.Create(ctx, platform)).To(Succeed())
-
+			// Deleting it while refused must still remove what was installed.
+			switchTo(agentgatewayv1alpha1.ProviderExternal)
 			Eventually(func() string {
-				return conditionMessage(agentgatewayv1alpha1.ConditionReady)
-			}, pollTimeout, pollInterval).Should(ContainSubstring("externalAgentgateway"))
-
-			Expect(getPlatform().Status.Phase).To(Equal(agentgatewayv1alpha1.PlatformFailed))
+				return conditionReason(agentgatewayv1alpha1.ConditionReady)
+			}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonUnsupported))
+			deletePlatformAndWait()
+			Expect(hc.Status(AgentgatewayReleaseName)).Error().To(MatchError(helm.ErrReleaseNotFound))
+			Expect(hc.Status(AgentgatewayCRDsReleaseName)).Error().To(MatchError(helm.ErrReleaseNotFound))
 		})
 	})
 
