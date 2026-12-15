@@ -44,18 +44,12 @@ const metadataKeyTokenBudget = "tokenBudget"
 // force-deleted, because finalizers are stripped in that case and the
 // registration is orphaned outright.
 //
-// It is recorded on the registration but **not enforced by the gateway**.
-// agentgateway 1.5.0's CEL has `timestamp()` and duration arithmetic but no
-// `now()`, and exposes no request-time property, so an authorization rule
-// cannot compare an expiry against the current time. Verified against
-// `crates/cel-fork/cel/src/context.rs` and `crates/agentgateway/src/cel/` at
-// tag v1.5.0.
-//
-// Enforcement therefore lives in the operator, which does have a clock: see
+// It is recorded on the registration but **not enforced by the gateway**: the
+// policy renders no rule that reads it. Enforcement lives in the operator, see
 // the expiry sweep in agentgatewaysession_expiry.go. The value is written here
 // so that a human, or an out-of-band sweep, reading an orphaned registration
-// can tell whether it is still live, and so enforcement can move to the gateway
-// unchanged if agentgateway ever binds a time function.
+// can tell whether it is still live, and so a gateway rule comparing it against
+// `request.startTime` could be added without rewriting any registration.
 const metadataKeyExpiresAt = "expiresAt"
 
 // metadataKeyBudgetWindow carries how long the session's budget lasts.
