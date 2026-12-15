@@ -84,9 +84,9 @@ spec:
           # the secretKeyRef above: it wedges in CreateContainerConfigError
           # with no useful diagnostic (ADR-0002).
           #
-          # The operator rejects a grant in a session namespace with an
-          # explanatory condition rather than letting that happen, so if you
-          # omit this you will get a clear error rather than a stuck pod.
+          # The operator rejects a grant in a session namespace, with a
+          # condition on the grant that says why, so if you omit this look
+          # there: the pod itself only reports the missing Secret.
           namespace: $(workshop_namespace)
         spec:
           catalogRef:
@@ -218,8 +218,8 @@ kubectl get agentgatewaysession -n "$SESSION" -o yaml
 
 The `PlacementValid` condition must be `False` with a message naming
 `$(workshop_namespace)`, and **no** Secret or registration may have been
-created. The attendee's pod should fail visibly rather than sitting in
-`CreateContainerConfigError`.
+created. The attendee's pod sits in `CreateContainerConfigError`, since the
+Secret it refers to never exists; the grant is where the reason is.
 
 ## Recovering leaked registrations
 

@@ -86,7 +86,7 @@ gateway's own namespace there is a second object, and it holds **only a hash**:
 
 ```
 data:
-  registration: {"keyHash":"sha256:...","metadata":{"session":"...","budgetWindow":"day","expiresAt":"..."}}
+  <your session name>: {"keyHash":"sha256:...","metadata":{"session":"...","budgetWindow":"day","expiresAt":"..."}}
 ```
 
 The gateway authenticates you by hashing what you send and comparing. Nothing

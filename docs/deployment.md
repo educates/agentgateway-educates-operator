@@ -117,7 +117,7 @@ From the OCI registry, pinning a version:
 ```console
 helm install agentgateway-educates-operator \
   oci://ghcr.io/educates/charts/agentgateway-educates-operator \
-  --version 0.1.0 \
+  --version 0.1.1 \
   --namespace educates --create-namespace
 ```
 
@@ -125,7 +125,7 @@ Or from a release tarball, if you prefer to inspect it first:
 
 ```console
 helm install agentgateway-educates-operator \
-  ./agentgateway-educates-operator-0.1.0.tgz \
+  ./agentgateway-educates-operator-0.1.1.tgz \
   --namespace educates --create-namespace
 ```
 
