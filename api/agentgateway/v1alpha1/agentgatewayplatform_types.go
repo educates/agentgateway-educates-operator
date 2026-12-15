@@ -18,9 +18,9 @@ const (
 	// The default.
 	ProviderBundled AgentGatewayProvider = "BundledAgentgateway"
 
-	// ProviderExternal means the gateway is installed by someone else. Not
-	// supported yet: a platform that asks for it is never Ready, and this
-	// operator changes nothing on its behalf.
+	// ProviderExternal means agentgateway is installed by someone else. This
+	// operator creates a Gateway of its own on that installation, and never
+	// upgrades, uninstalls, or takes over the installation itself.
 	ProviderExternal AgentGatewayProvider = "ExternalAgentgateway"
 )
 
@@ -67,24 +67,28 @@ type BundledAgentgatewaySpec struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
-// ExternalAgentgatewaySpec references a gateway this operator did not install.
+// ExternalAgentgatewaySpec configures a Gateway of this operator's own on an
+// agentgateway installation that belongs to somebody else.
+//
+// Its own Gateway, never one of theirs: the API-key policy refuses every
+// request without a participant key, so on a shared Gateway it would lock out
+// whatever else that Gateway serves (ADR-0010).
 type ExternalAgentgatewaySpec struct {
-	// Namespace is the namespace of the existing Gateway. Key registrations are
-	// written here, so the operator must be able to write to it.
+	// Namespace is where this operator creates its Gateway, and where every key
+	// registration lives. The existing installation has to accept Gateways
+	// there, which it does unless it was told to watch only certain namespaces.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
-	Namespace string `json:"namespace"`
+	// +kubebuilder:default=agentgateway-educates
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
 
-	// GatewayName is the name of the existing Gateway resource.
+	// GatewayClassName is the GatewayClass the existing installation serves.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
-	GatewayName string `json:"gatewayName"`
-
-	// GatewayURL is the base URL sessions use to reach the gateway. Set when the
-	// operator cannot derive it, which it can only do for a Gateway it installed.
-	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:default=agentgateway
 	// +optional
-	GatewayURL string `json:"gatewayURL,omitempty"`
+	GatewayClassName string `json:"gatewayClassName,omitempty"`
 }
 
 // AdminInterfaceSpec exposes agentgateway's admin interface, which serves the
@@ -134,9 +138,9 @@ type RateLimitSpec struct {
 
 // AgentGatewayPlatformSpec declares the running gateway.
 type AgentGatewayPlatformSpec struct {
-	// Provider selects whether this operator installs the gateway or configures
-	// one that already exists. ExternalAgentgateway is not supported yet: a
-	// platform that asks for it is never Ready.
+	// Provider selects whether this operator installs agentgateway or runs on an
+	// installation that already exists. Either way the Gateway sessions use is
+	// this operator's own.
 	// +kubebuilder:default=BundledAgentgateway
 	// +optional
 	Provider AgentGatewayProvider `json:"provider,omitempty"`
@@ -151,15 +155,13 @@ type AgentGatewayPlatformSpec struct {
 	// +optional
 	BundledAgentgateway *BundledAgentgatewaySpec `json:"bundledAgentgateway,omitempty"`
 
-	// ExternalAgentgateway references a gateway installed by someone else.
-	// Required when provider is ExternalAgentgateway.
+	// ExternalAgentgateway configures the Gateway created on an installation
+	// that already exists. Ignored unless provider is ExternalAgentgateway.
 	// +optional
 	ExternalAgentgateway *ExternalAgentgatewaySpec `json:"externalAgentgateway,omitempty"`
 
 	// AdminInterface exposes agentgateway's unauthenticated debugging UI on the
-	// data plane. Off unless set. Applies only to a gateway this operator
-	// installed: the overlay that carries it is attached to this operator's own
-	// Gateway, and an external gateway's parameters belong to whoever runs it.
+	// data plane. Off unless set.
 	// +optional
 	AdminInterface *AdminInterfaceSpec `json:"adminInterface,omitempty"`
 }
@@ -256,10 +258,10 @@ type AgentGatewayPlatformList struct {
 // provider, so callers do not branch on the provider enum to find it.
 func (p *AgentGatewayPlatform) GatewayNamespace() string {
 	if p.Spec.Provider == ProviderExternal {
-		if p.Spec.ExternalAgentgateway != nil {
+		if p.Spec.ExternalAgentgateway != nil && p.Spec.ExternalAgentgateway.Namespace != "" {
 			return p.Spec.ExternalAgentgateway.Namespace
 		}
-		return ""
+		return DefaultExternalGatewayNamespace
 	}
 	if p.Spec.BundledAgentgateway != nil && p.Spec.BundledAgentgateway.Namespace != "" {
 		return p.Spec.BundledAgentgateway.Namespace
@@ -270,6 +272,24 @@ func (p *AgentGatewayPlatform) GatewayNamespace() string {
 // DefaultGatewayNamespace is where the bundled gateway is installed when the
 // spec does not say otherwise.
 const DefaultGatewayNamespace = "agentgateway-system"
+
+// DefaultExternalGatewayNamespace is where this operator's Gateway goes on an
+// installation it does not own, when the spec does not say otherwise. Not
+// DefaultGatewayNamespace, which is where upstream's quickstart installs
+// agentgateway itself.
+const DefaultExternalGatewayNamespace = "agentgateway-educates"
+
+// DefaultGatewayClassName is the GatewayClass agentgateway's controller creates.
+const DefaultGatewayClassName = "agentgateway"
+
+// GatewayClassName returns the GatewayClass this platform's Gateway uses.
+func (p *AgentGatewayPlatform) GatewayClassName() string {
+	if p.Spec.Provider == ProviderExternal &&
+		p.Spec.ExternalAgentgateway != nil && p.Spec.ExternalAgentgateway.GatewayClassName != "" {
+		return p.Spec.ExternalAgentgateway.GatewayClassName
+	}
+	return DefaultGatewayClassName
+}
 
 // SingletonName is the only permitted name for the cluster-scoped singletons in
 // this group.

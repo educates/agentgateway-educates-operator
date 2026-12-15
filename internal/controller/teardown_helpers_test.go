@@ -53,6 +53,14 @@ func driveToReadyIn(namespace string) {
 	GinkgoHelper()
 
 	markDeploymentAvailable(namespace, AgentgatewayReleaseName)
+	driveGatewayToReadyIn(namespace)
+}
+
+// driveGatewayToReadyIn fakes everything after agentgateway itself is running,
+// which is all an external provider waits for.
+func driveGatewayToReadyIn(namespace string) {
+	GinkgoHelper()
+
 	createAcceptedGatewayClass()
 
 	Eventually(func() error {
@@ -100,20 +108,30 @@ func cleanupGatewayObjectsIn(namespace string) {
 	_ = k8sClient.DeleteAllOf(ctx, &appsv1.Deployment{}, client.InNamespace(namespace))
 }
 
-// createExternalPlatform creates a platform that names somebody else's gateway.
-func createExternalPlatform(namespace, gatewayName string) {
+// createExternalPlatform creates a platform that runs on an agentgateway
+// somebody else installed, with its own Gateway in the given namespace.
+func createExternalPlatform(namespace string) {
 	GinkgoHelper()
 
 	Expect(k8sClient.Create(ctx, &agentgatewayv1alpha1.AgentGatewayPlatform{
 		ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
 		Spec: agentgatewayv1alpha1.AgentGatewayPlatformSpec{
-			Provider: agentgatewayv1alpha1.ProviderExternal,
-			ExternalAgentgateway: &agentgatewayv1alpha1.ExternalAgentgatewaySpec{
-				Namespace:   namespace,
-				GatewayName: gatewayName,
-			},
+			Provider:             agentgatewayv1alpha1.ProviderExternal,
+			ExternalAgentgateway: &agentgatewayv1alpha1.ExternalAgentgatewaySpec{Namespace: namespace},
 		},
 	})).To(Succeed())
+}
+
+// updatePlatform edits the platform's spec, retrying over the operator's own
+// writes.
+func updatePlatform(edit func(*agentgatewayv1alpha1.AgentGatewayPlatform)) {
+	GinkgoHelper()
+
+	Eventually(func() error {
+		platform := getPlatform()
+		edit(platform)
+		return k8sClient.Update(ctx, platform)
+	}, pollTimeout, pollInterval).Should(Succeed())
 }
 
 // deletePlatformAndWait deletes the platform and waits for its teardown.

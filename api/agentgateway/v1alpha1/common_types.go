@@ -100,5 +100,4 @@ const (
 	ReasonCustomResourceKinds = "CustomResourceKindsMissing"
 	ReasonBudgetClamped       = "BudgetClamped"
 	ReasonModelsRefused       = "ModelsRefused"
-	ReasonUnsupported         = "Unsupported"
 )

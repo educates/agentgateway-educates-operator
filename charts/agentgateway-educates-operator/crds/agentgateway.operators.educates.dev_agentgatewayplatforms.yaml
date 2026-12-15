@@ -58,9 +58,7 @@ spec:
               adminInterface:
                 description: |-
                   AdminInterface exposes agentgateway's unauthenticated debugging UI on the
-                  data plane. Off unless set. Applies only to a gateway this operator
-                  installed: the overlay that carries it is attached to this operator's own
-                  Gateway, and an external gateway's parameters belong to whoever runs it.
+                  data plane. Off unless set.
                 properties:
                   exposed:
                     default: false
@@ -93,30 +91,25 @@ spec:
                 type: object
               externalAgentgateway:
                 description: |-
-                  ExternalAgentgateway references a gateway installed by someone else.
-                  Required when provider is ExternalAgentgateway.
+                  ExternalAgentgateway configures the Gateway created on an installation
+                  that already exists. Ignored unless provider is ExternalAgentgateway.
                 properties:
-                  gatewayName:
-                    description: GatewayName is the name of the existing Gateway resource.
+                  gatewayClassName:
+                    default: agentgateway
+                    description: GatewayClassName is the GatewayClass the existing
+                      installation serves.
                     maxLength: 253
                     minLength: 1
                     type: string
-                  gatewayURL:
-                    description: |-
-                      GatewayURL is the base URL sessions use to reach the gateway. Set when the
-                      operator cannot derive it, which it can only do for a Gateway it installed.
-                    minLength: 1
-                    type: string
                   namespace:
+                    default: agentgateway-educates
                     description: |-
-                      Namespace is the namespace of the existing Gateway. Key registrations are
-                      written here, so the operator must be able to write to it.
+                      Namespace is where this operator creates its Gateway, and where every key
+                      registration lives. The existing installation has to accept Gateways
+                      there, which it does unless it was told to watch only certain namespaces.
                     maxLength: 63
                     minLength: 1
                     type: string
-                required:
-                - gatewayName
-                - namespace
                 type: object
               gatewayAPI:
                 default: Managed
@@ -129,9 +122,9 @@ spec:
               provider:
                 default: BundledAgentgateway
                 description: |-
-                  Provider selects whether this operator installs the gateway or configures
-                  one that already exists. ExternalAgentgateway is not supported yet: a
-                  platform that asks for it is never Ready.
+                  Provider selects whether this operator installs agentgateway or runs on an
+                  installation that already exists. Either way the Gateway sessions use is
+                  this operator's own.
                 enum:
                 - BundledAgentgateway
                 - ExternalAgentgateway

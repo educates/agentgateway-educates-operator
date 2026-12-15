@@ -106,7 +106,9 @@ provider credential. The guide walks through each.
 > **Before you install**, read [the privilege-escalation
 > note](charts/agentgateway-educates-operator/README.md#before-you-install-this-operator-can-escalate-privileges).
 > Installing agentgateway's charts requires `bind` and `escalate` on
-> ClusterRoles, which is approximately cluster-admin equivalent.
+> ClusterRoles, which is approximately cluster-admin equivalent. On a cluster
+> that already runs agentgateway, the operator can use that installation
+> [without those permissions](docs/deployment.md#running-on-an-existing-agentgateway).
 
 ## Try it
 

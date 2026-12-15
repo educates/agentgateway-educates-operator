@@ -46,10 +46,11 @@ agentgateway's Helm charts, those charts ship their own RBAC, and Kubernetes
 forbids creating a role granting permissions the creator does not hold
 (ADR-0005).
 
-There is no way to run the operator without it today: using an agentgateway you
-installed yourself is
-[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
-See [the chart reference](../charts/agentgateway-educates-operator/README.md#before-you-install-this-operator-can-escalate-privileges).
+If that is unacceptable in your cluster, install agentgateway yourself and have
+the operator run on it, see
+[Running on an existing agentgateway](#running-on-an-existing-agentgateway).
+For what it can still do then, see
+[the chart reference](../charts/agentgateway-educates-operator/README.md#before-you-install-this-operator-can-escalate-privileges).
 
 ## Gateway API: choose a path
 
@@ -163,17 +164,9 @@ spec:
 charts embedded in its own image (ADR-0005). Upgrading agentgateway means
 upgrading this operator; that coupling is deliberate.
 
-The other value, `ExternalAgentgateway`, is for a gateway you installed yourself
-and is
-[not supported yet](https://github.com/educates/agentgateway-educates-operator/issues/8).
-A platform that sets it reports `Ready=False` with the reason `Unsupported`, and
-the operator changes nothing on the cluster.
-
-If the cluster already has an agentgateway installed as upstream's quickstart
-does, the platform reports `ReleaseConflict` and installs nothing: both use the
-release names `agentgateway` and `agentgateway-crds` in `agentgateway-system`.
-Deleting the platform leaves that installation as it was. The operator removes
-only the Helm releases, objects and namespace it created.
+If the cluster already has an agentgateway, the platform reports
+`ReleaseConflict`, says which Helm release is in the way, and installs nothing.
+Use the other provider there.
 
 Installation is ordered and each step gates the next: Gateway API CRDs →
 agentgateway CRDs → control plane → GatewayClass → Gateway → policy →
@@ -182,6 +175,63 @@ readiness. Watch it with:
 ```console
 kubectl get agentgatewayplatform cluster -w
 ```
+
+### Running on an existing agentgateway
+
+On a cluster that already runs agentgateway, have the operator use that
+installation instead of bringing its own:
+
+```yaml
+apiVersion: agentgateway.operators.educates.dev/v1alpha1
+kind: AgentGatewayPlatform
+metadata:
+  name: cluster
+spec:
+  provider: ExternalAgentgateway
+  gatewayAPI: Existing
+```
+
+The operator creates a Gateway of its own on it, with the API-key policy, the
+rate-limit service and the models, in the namespace `agentgateway-educates`. It
+changes nothing about the installation, and your other Gateways and routes are
+unaffected (ADR-0010). Both settings are optional:
+
+```yaml
+spec:
+  externalAgentgateway:
+    namespace: agentgateway-educates   # where the operator's Gateway goes
+    gatewayClassName: agentgateway     # the class your installation serves
+```
+
+It needs agentgateway 1.6 or later. Only the version this operator embeds,
+1.8.1, is tested.
+
+Since the operator installs no charts here, it can do without the permissions
+for it:
+
+```console
+helm install agentgateway-educates-operator \
+  oci://ghcr.io/educates/charts/agentgateway-educates-operator \
+  --namespace educates --create-namespace \
+  --set gatewayAPI.install=false \
+  --set agentgateway.install=false
+```
+
+If the platform stays at `GatewayProgrammed=False`, your installation probably
+doesn't watch the operator's namespace. Check the `discoveryNamespaceSelectors`
+and `rbac.gatewayNamespaces` values it was installed with.
+
+Wherever this guide names the namespace `agentgateway-system`, use
+`agentgateway-educates` instead. That includes the Secret with the provider
+credential, and the `host` of a
+[workshop's Gateway tab](#reaching-it-from-a-workshop).
+
+**Switching between the two** is an edit to `provider`. The operator removes what
+it installed for the previous one and starts again, and the gateway's address
+changes, so do it with no sessions running. To switch away from
+`BundledAgentgateway`, edit the platform first and set `agentgateway.install=false`
+after: removing the bundled agentgateway takes the same permissions as
+installing it.
 
 ## Providing a credential
 
@@ -619,7 +669,9 @@ those releases behind with nothing left to drain them.
 
 Left behind on purpose:
 
-- **The gateway namespace**, if it existed before the platform did.
+- **The gateway namespace**, if it existed before the platform did, and an
+  agentgateway this operator did not install. It removes only the Helm releases,
+  objects and namespace it created.
 - **The operator's own CRDs**, in `crds/`, Helm never removes those.
 - **The Gateway API CRDs**, by an explicit `resource-policy: keep`. Removing
   Gateway API from under an ingress controller that adopted it would be worse
