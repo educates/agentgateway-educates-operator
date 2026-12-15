@@ -697,47 +697,53 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			Expect(got.Status.EffectiveTokenBudget).To(Equal(int64(100000)))
 		})
 
-		// A ceiling that only binds grants created after it was set is not a
-		// trust boundary. A grant that pinned its own budget bypasses the
-		// shared descriptor row entirely, so nothing about it changes when the
-		// catalog is edited unless the grant is reconciled.
-		// The other half of the bargain, and the property the design rests on:
-		// an inheriting grant follows the shared descriptor row, so a catalog
-		// edit must reach it without reconciling it at all. Waking every grant
-		// would make the fall-through mechanism pointless.
-		It("does not reconcile an inheriting grant when the catalog changes", func() {
+		// The grant's status is where an operator looks to learn why an
+		// attendee got a 429, so it has to follow an edited default as the
+		// gateway does. The registration still must not change: enforcement
+		// follows the shared descriptor row, not a rewrite per attendee.
+		It("reports an edited default on an inheriting grant without rewriting its registration", func() {
 			setCatalogBudgets(&agentgatewayv1alpha1.BudgetSpec{
 				DefaultTokenBudget: agentgatewayv1alpha1.TokenBudgetValue(40000),
 			})
-			session := createSessionWithout("ws-037")
+			createSessionWithout("ws-037")
 
-			Eventually(func() metav1.ConditionStatus {
-				return sessionCondition(session, agentgatewayv1alpha1.ConditionReady)
-			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
-
-			live := &agentgatewayv1alpha1.AgentGatewaySession{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Namespace: workshopNamespace, Name: "ws-037",
-			}, live)).To(Succeed())
-			settled := live.ResourceVersion
-
-			// A different default. The shared row changes; this grant must not.
-			setCatalogBudgets(&agentgatewayv1alpha1.BudgetSpec{
-				DefaultTokenBudget: agentgatewayv1alpha1.TokenBudgetValue(70000),
-			})
-
-			Consistently(func() string {
+			status := func() agentgatewayv1alpha1.AgentGatewaySessionStatus {
 				got := &agentgatewayv1alpha1.AgentGatewaySession{}
 				if err := k8sClient.Get(ctx, types.NamespacedName{
 					Namespace: workshopNamespace, Name: "ws-037",
 				}, got); err != nil {
-					return ""
+					return agentgatewayv1alpha1.AgentGatewaySessionStatus{}
 				}
-				return got.ResourceVersion
-			}, "3s", pollInterval).Should(Equal(settled),
-				"an inheriting grant must not be touched by a catalog edit")
+				return got.Status
+			}
+			Eventually(func() int64 { return status().EffectiveTokenBudget },
+				pollTimeout, pollInterval).Should(Equal(int64(40000)))
+
+			registration := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Namespace: testGatewayNamespace, Name: "ws-037-agentgateway",
+			}, registration)).To(Succeed())
+			registered := registration.ResourceVersion
+
+			setCatalogBudgets(&agentgatewayv1alpha1.BudgetSpec{
+				DefaultTokenBudget: agentgatewayv1alpha1.TokenBudgetValue(70000),
+			})
+
+			Eventually(func() int64 { return status().EffectiveTokenBudget },
+				pollTimeout, pollInterval).Should(Equal(int64(70000)),
+				"the status must report the budget the gateway enforces")
+
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Namespace: testGatewayNamespace, Name: "ws-037-agentgateway",
+			}, registration)).To(Succeed())
+			Expect(registration.ResourceVersion).To(Equal(registered),
+				"refreshing the status must not rewrite the registration")
 		})
 
+		// A ceiling that only binds grants created after it was set is not a
+		// trust boundary. A grant that pinned its own budget bypasses the
+		// shared descriptor row entirely, so nothing about it changes when the
+		// catalog is edited unless the grant is reconciled.
 		It("re-clamps a running session when the maximum is lowered", func() {
 			setCatalogBudgets(nil)
 			createSession("ws-036") // asks for 100000

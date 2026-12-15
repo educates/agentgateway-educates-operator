@@ -449,14 +449,14 @@ $0.50
 ```
 
 Changing `defaultTokenBudget` takes effect for sessions that are already
-running and did not set a budget of their own. That is not a fan-out across
-grants: a grant that inherits its budget carries none on its key registration,
+running and did not set a budget of their own. Enforcement does not wait for
+each grant: one that inherits its budget carries none on its key registration,
 so the gateway falls through to the shared rate-limit configuration, and only
 that one object is rewritten.
 
 The consequence worth knowing: an inheriting grant's registration does not show
 what it is enforced at. Read the grant's status instead, which reports the
-resolved value:
+resolved value and follows an edited catalog:
 
 ```console
 $ kubectl get agentgatewaysession ws-001 -n educates-labs-w01 \
