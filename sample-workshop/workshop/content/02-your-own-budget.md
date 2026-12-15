@@ -22,7 +22,7 @@ status codes:
 
 ```execute
 for i in $(seq 1 40); do
-  curl -sS -o /dev/null -w '%{http_code} ' "$OPENAI_BASE_URL/v1/chat/completions" \
+  curl -sS -o /dev/null -w '%{http_code} ' "$OPENAI_BASE_URL/chat/completions" \
     -H "Authorization: Bearer $OPENAI_API_KEY" \
     -H 'Content-Type: application/json' \
     -d '{"model": "fast", "messages": [{"role": "user", "content": "'"$(head -c 3000 /dev/urandom | base64 | tr -d '\n')"'"}]}'
@@ -52,7 +52,7 @@ If someone next to you still has budget, ask them to run this in *their*
 terminal while yours is returning 429:
 
 ```
-curl -sS -o /dev/null -w '%{http_code}\n' "$OPENAI_BASE_URL/v1/chat/completions" \
+curl -sS -o /dev/null -w '%{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model": "fast", "messages": [{"role": "user", "content": "hi"}]}'

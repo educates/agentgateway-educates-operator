@@ -21,7 +21,7 @@ session ends.
 Ask for the model by its **catalog name**, not by a provider's model name:
 
 ```execute
-curl -sS "$OPENAI_BASE_URL/v1/chat/completions" \
+curl -sS "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model": "fast", "messages": [{"role": "user", "content": "Say hello in exactly five words."}]}'
@@ -32,7 +32,7 @@ A JSON completion comes back. Two names are available here, `fast` and
 decision, not yours. Try the other one:
 
 ```execute
-curl -sS "$OPENAI_BASE_URL/v1/chat/completions" \
+curl -sS "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model": "smart", "messages": [{"role": "user", "content": "Say hello in exactly five words."}]}' \
@@ -49,7 +49,7 @@ all:
 python3 -c "
 import os, json, urllib.request
 req = urllib.request.Request(
-    os.environ['OPENAI_BASE_URL'] + '/v1/chat/completions',
+    os.environ['OPENAI_BASE_URL'] + '/chat/completions',
     data=json.dumps({'model': 'fast', 'messages': [{'role': 'user', 'content': 'Name one prime number.'}]}).encode(),
     headers={'Authorization': 'Bearer ' + os.environ['OPENAI_API_KEY'], 'Content-Type': 'application/json'},
 )
