@@ -44,12 +44,10 @@ const metadataKeyTokenBudget = "tokenBudget"
 // force-deleted, because finalizers are stripped in that case and the
 // registration is orphaned outright.
 //
-// It is recorded on the registration but **not enforced by the gateway**: the
-// policy renders no rule that reads it. Enforcement lives in the operator, see
-// the expiry sweep in agentgatewaysession_expiry.go. The value is written here
-// so that a human, or an out-of-band sweep, reading an orphaned registration
-// can tell whether it is still live, and so a gateway rule comparing it against
-// `request.startTime` could be added without rewriting any registration.
+// Read in two places. The gateway refuses a key past it, see
+// unexpiredExpression, whether or not the operator is running. The operator's
+// sweep in agentgatewaysession_expiry.go then deletes the registration, which
+// the gateway's refusal leaves behind.
 const metadataKeyExpiresAt = "expiresAt"
 
 // metadataKeyBudgetWindow carries how long the session's budget lasts.

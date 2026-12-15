@@ -20,12 +20,10 @@ import (
 // namespace strips finalizers and orphans the registration outright, no
 // teardown path this operator controls runs at all in that case (ADR-0002).
 //
-// Enforcement lives in the operator rather than at the gateway. agentgateway's
-// CEL has no `now()`, but it does expose `request.startTime`, so an
-// authorization rule could compare the expiry stamped on a registration against
-// it. Nothing renders such a rule today, and one would complement this sweep
-// rather than replace it: a rejected key still leaves its registration behind,
-// and only deleting it cleans up.
+// Two mechanisms enforce it. The gateway refuses a key from the second it
+// expires, by a rule on the API-key policy (see unexpiredExpression), and goes
+// on doing so while this operator is down. This sweep removes what the refusal
+// leaves behind: the registration, which nothing else would ever delete.
 //
 // A sweep deletes registrations whose expiry has passed. Deleting the
 // registration is exactly what revokes the key: agentgateway resolves API keys

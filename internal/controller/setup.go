@@ -52,8 +52,8 @@ func SetupWithManager(mgr ctrl.Manager, helmClientFor HelmClientFactory, operato
 		return fmt.Errorf("set up the session controller: %w", err)
 	}
 
-	// The TTL backstop. Enforced here rather than at the gateway, see
-	// agentgatewaysession_expiry.go.
+	// Removes the registrations of expired keys, which the gateway already
+	// refuses, see agentgatewaysession_expiry.go.
 	if err := (&ExpirySweeper{
 		Client:              mgr.GetClient(),
 		GatewayNamespaceFor: gatewayNamespaceFromPlatform(mgr.GetClient()),

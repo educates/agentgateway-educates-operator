@@ -58,6 +58,20 @@ var _ = Describe("renderPolicySpec", func() {
 		})
 	})
 
+	Describe("the key expiry", func() {
+		// Require, because agentgateway lets a request through when a Deny rule
+		// fails to evaluate, and an Allow rule would turn every other rule on
+		// the Gateway into an allowlist.
+		It("is enforced by a rule every request has to meet", func() {
+			spec := renderPolicySpec(agentgatewayv1alpha1.FailClosed, "agentgateway-system", "", string(agentgatewayv1alpha1.DefaultBudgetWindow), agentgatewayv1alpha1.DefaultTokenBudget)
+
+			Expect(traffic(spec)["authorization"]).To(Equal(map[string]any{
+				"action": "Require",
+				"policy": map[string]any{"matchExpressions": []any{unexpiredExpression}},
+			}))
+		})
+	})
+
 	Describe("the access log", func() {
 		// The only per-request record of what a participant key spent. The
 		// expression is the flattened form the rate-limit descriptors use.
