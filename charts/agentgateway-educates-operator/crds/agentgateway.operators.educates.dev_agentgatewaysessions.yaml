@@ -263,7 +263,8 @@ spec:
                 format: date-time
                 type: string
               gatewayURL:
-                description: GatewayURL is the base URL written into that Secret.
+                description: GatewayURL is the base URL written into that Secret,
+                  API path included.
                 type: string
               observedGeneration:
                 description: |-

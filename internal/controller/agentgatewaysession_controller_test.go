@@ -89,8 +89,10 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			Expect(key).NotTo(BeEmpty())
 			Expect(participantkey.IsParticipantKey(key)).To(BeTrue(),
 				"the Secret must hold a key this operator generated")
+			// With the API path: it is what an OpenAI client takes as its base
+			// URL, and without it every completion is a 404.
 			Expect(string(secret.Data[agentgatewayv1alpha1.SecretKeyBaseURL])).
-				To(Equal(testGatewayURL))
+				To(Equal(testGatewayURL + "/v1"))
 
 			// The registration must be in the gateway namespace: agentgateway
 			// resolves API-key credentials only within its own namespace.
@@ -1114,7 +1116,8 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 
 			Expect(got.Status.SecretRef).NotTo(BeNil())
 			Expect(got.Status.SecretRef.Name).To(Equal("ws-007-agentgateway"))
-			Expect(got.Status.GatewayURL).To(Equal(testGatewayURL))
+			Expect(got.Status.GatewayURL).To(Equal(testGatewayURL+"/v1"),
+				"the status reports the base URL as the Secret has it")
 			Expect(got.Status.Phase).To(Equal(agentgatewayv1alpha1.SessionReady))
 
 			// A TTL backstop, so the key expires even if cleanup never runs.

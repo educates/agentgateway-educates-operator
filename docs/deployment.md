@@ -386,6 +386,16 @@ only resolves within its own namespace. The operator rejects a misplaced grant
 with `PlacementValid=False` and a message naming the fix, rather than failing
 silently.
 
+`base-url` is the address an OpenAI client takes as its base URL, so it ends in
+`/v1`: content that calls the API itself appends only the operation, as in
+`$OPENAI_BASE_URL/chat/completions`. Anthropic's clients append `/v1` themselves,
+so they take the address without it. In the session's terminal:
+
+```console
+export ANTHROPIC_BASE_URL="${OPENAI_BASE_URL%/v1}"
+export ANTHROPIC_API_KEY="$OPENAI_API_KEY"
+```
+
 `ttl` defaults to `4h`.
 
 `tokenBudget` is an override, not a setting. Leave it out and the session

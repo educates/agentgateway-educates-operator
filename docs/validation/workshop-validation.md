@@ -103,7 +103,7 @@ Request a session through the portal, then in the attendee's terminal:
 
 ```console
 echo "$OPENAI_BASE_URL"
-# http://agentgateway-educates.agentgateway-system.svc.cluster.local:4000
+# http://agentgateway-educates.agentgateway-system.svc.cluster.local:4000/v1
 
 echo "${OPENAI_API_KEY:0:6}..."
 # sk-...   (never print the whole key)
@@ -113,7 +113,7 @@ Reach the LLM by catalog name, never by the provider's model name, which the
 attendee should not know:
 
 ```console
-curl -sS "$OPENAI_BASE_URL/v1/chat/completions" \
+curl -sS "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model": "fast", "messages": [{"role": "user", "content": "say hi"}]}'
@@ -157,7 +157,7 @@ requests is quickest:
 
 ```console
 for i in $(seq 1 200); do
-  curl -sS -o /dev/null -w '%{http_code} ' "$OPENAI_BASE_URL/v1/chat/completions" \
+  curl -sS -o /dev/null -w '%{http_code} ' "$OPENAI_BASE_URL/chat/completions" \
     -H "Authorization: Bearer $OPENAI_API_KEY" \
     -H 'Content-Type: application/json' \
     -d '{"model": "fast", "messages": [{"role": "user", "content": "'"$(head -c 2000 /dev/urandom | base64)"'"}]}'
@@ -199,7 +199,7 @@ And the key itself is dead, reusing a copy saved from step 1 must now return
 401:
 
 ```console
-curl -sS -o /dev/null -w '%{http_code}\n' "$OPENAI_BASE_URL/v1/chat/completions" \
+curl -sS -o /dev/null -w '%{http_code}\n' "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $SAVED_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model": "fast", "messages": [{"role": "user", "content": "hi"}]}'

@@ -34,6 +34,7 @@ session:
 
 `OPENAI_API_KEY` and `OPENAI_BASE_URL` are what every OpenAI-compatible client
 library reads by default, so workshop content needs no gateway-specific code.
+`base-url` includes the API path, `/v1`, as those libraries expect.
 
 ## Why
 

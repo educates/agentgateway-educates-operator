@@ -173,7 +173,7 @@ type AgentGatewaySessionStatus struct {
 	// +optional
 	SecretRef *SecretReference `json:"secretRef,omitempty"`
 
-	// GatewayURL is the base URL written into that Secret.
+	// GatewayURL is the base URL written into that Secret, API path included.
 	// +optional
 	GatewayURL string `json:"gatewayURL,omitempty"`
 
@@ -267,8 +267,14 @@ const (
 	// SecretKeyAPIKey holds the participant key plaintext.
 	SecretKeyAPIKey = "api-key"
 
-	// SecretKeyBaseURL holds the gateway base URL.
+	// SecretKeyBaseURL holds the base URL for an OpenAI client, which is the
+	// gateway's address followed by APIBasePath.
 	SecretKeyBaseURL = "base-url"
+
+	// APIBasePath is where the gateway serves the OpenAI API. Clients take it as
+	// part of their base URL and append only the operation, such as
+	// /chat/completions, which the gateway does not serve at the root.
+	APIBasePath = "/v1"
 
 	// RegistrationLabel marks a ConfigMap as a key registration, and is what the
 	// single API-key policy selects on.
