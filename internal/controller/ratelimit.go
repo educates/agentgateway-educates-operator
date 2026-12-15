@@ -285,6 +285,10 @@ func (r *AgentGatewayPlatformReconciler) ensureRateLimitDeployment(ctx context.C
 						Command: []string{"/bin/ratelimit"},
 						Env: []corev1.EnvVar{
 							{Name: "USE_STATSD", Value: "false"},
+							// With no sink chosen the service writes its
+							// statistics to its log every few seconds, whatever
+							// LOG_LEVEL says. Nothing collects them here.
+							{Name: "DISABLE_STATS", Value: "true"},
 							{Name: "LOG_LEVEL", Value: "warn"},
 							{Name: "REDIS_SOCKET_TYPE", Value: "tcp"},
 							{Name: "REDIS_URL", Value: fmt.Sprintf("%s:%d", redisName, redisPort)},
