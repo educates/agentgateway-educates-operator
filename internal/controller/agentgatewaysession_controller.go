@@ -750,61 +750,44 @@ func (r *AgentGatewaySessionReconciler) SetupWithManager(mgr ctrl.Manager) error
 		// would never be repaired.
 		Watches(&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(mapSecretToSession)).
-		// A lowered maximum has to reach grants that already pinned a budget
-		// above it. Those grants bypass the shared descriptor row entirely,
-		// carrying their own ceiling on their own registration, so unlike an
-		// edited *default* nothing about them changes until they are
-		// reconciled. Without this watch the trust boundary would hold only for
-		// grants created after the edit, which is not a trust boundary.
+		// An edited catalog has to reach the grants already running, see
+		// mapCatalogToSessions.
 		//
-		// Deliberately no GenerationChangedPredicate: the budget block lives in
-		// spec, so a generation change is exactly what this needs to see, and
-		// the mapping already narrows it to the one catalog that matters.
+		// Deliberately no GenerationChangedPredicate: a catalog becoming ready
+		// changes only its status, and wakes the grants waiting for it.
 		Watches(&agentgatewayv1alpha1.AgentGatewayCatalog{},
 			handler.EnqueueRequestsFromMapFunc(r.mapCatalogToSessions)).
 		Named("agentgatewaysession").
 		Complete(r)
 }
 
-// mapCatalogToSessions wakes the grants an edited catalog can still reach.
+// mapCatalogToSessions wakes every grant that draws on an edited catalog.
 //
-// Deliberately not every grant. The two halves of the budget policy reach a
-// running session by different routes, and only one of them needs a reconcile:
+// What the gateway enforces depends on this only in part:
 //
-//   - A grant that pins nothing carries no budget on its registration, so the
-//     gateway falls through to the shared descriptor row. Editing the catalog
-//     rewrites that one ConfigMap and the change reaches the session with no
-//     grant reconciled and no registration rewritten, which is the property
-//     the design rests on.
-//   - A grant that pins its own value bypasses that row entirely. A lowered
-//     maximum cannot reach it any other way, so it has to be reconciled, or a
-//     ceiling would bind only the grants created after it was set, which is
-//     not a ceiling.
+//   - A grant that pins no token budget carries none on its registration, so
+//     the gateway falls through to the shared descriptor row. An edited default
+//     reaches it through that one ConfigMap, whether or not the grant is ever
+//     reconciled, and its registration is not rewritten.
+//   - A grant that pins a token budget, and any grant with a cost budget,
+//     carries the value on its registration. A lowered maximum reaches it only
+//     here, and a ceiling that bound only the grants created after it was set
+//     would not be a ceiling.
 //
-// So the mapping selects exactly the second group. Waking the first as well
-// would be harmless in effect, since their resolved budget is unchanged, but
-// it would quietly cost a reconcile per attendee on every catalog edit and
-// erase the distinction the fall-through mechanism exists to create.
+// Both kinds report the resolved budget on their status, which is where an
+// operator looks to learn why an attendee got a 429, and only a reconcile
+// writes that.
 func (r *AgentGatewaySessionReconciler) mapCatalogToSessions(ctx context.Context, obj client.Object) []reconcile.Request {
 	sessions := &agentgatewayv1alpha1.AgentGatewaySessionList{}
 	if err := r.List(ctx, sessions); err != nil {
 		return nil
 	}
 
-	// A catalog offering a cost budget puts one on every grant that draws on
-	// it, inherited or not, so those grants need the reconcile too.
-	catalog, _ := obj.(*agentgatewayv1alpha1.AgentGatewayCatalog)
-	offersCost := catalog != nil && catalog.CatalogDefaultCostBudget() != ""
-
 	requests := make([]reconcile.Request, 0, len(sessions.Items))
 	for i := range sessions.Items {
 		session := &sessions.Items[i]
 		// Only the grants that actually draw on this catalog.
 		if session.CatalogName() != obj.GetName() {
-			continue
-		}
-		// Only those a catalog edit cannot reach any other way.
-		if !session.NeedsReconcileOnCatalogChange(offersCost) {
 			continue
 		}
 		requests = append(requests, reconcile.Request{

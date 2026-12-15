@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/cel-go/cel"
+
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
 )
 
@@ -54,40 +56,52 @@ func TestMicroDollarsRoundTrip(t *testing.T) {
 	}
 }
 
-// The cost expression's presence test is load-bearing: agentgateway skips a
-// descriptor whose cost expression fails to evaluate, logging at debug level
-// only, and there is no feedback path back to this operator. A skipped
-// descriptor is a budget silently not enforced.
-func TestCostExpressionGuardsAgainstUnpricedRequests(t *testing.T) {
-	expr := costExpression()
+// Evaluated rather than compared as text. agentgateway skips a descriptor whose
+// cost expression fails to evaluate, logging at debug level only, so a mistake
+// here is a cost budget silently not enforced: an expression that reads well
+// and mixes a float with an integer is exactly that.
+//
+// cel-go stands in for agentgateway's own CEL. Both refuse arithmetic across
+// numeric types, and both reject a field that does not exist.
+func TestCostExpression(t *testing.T) {
+	env, err := cel.NewEnv(cel.Variable("llm", cel.DynType))
+	if err != nil {
+		t.Fatalf("build CEL environment: %v", err)
+	}
+	ast, issues := env.Compile(costExpression())
+	if issues.Err() != nil {
+		t.Fatalf("compile %s: %v", costExpression(), issues.Err())
+	}
+	program, err := env.Program(ast)
+	if err != nil {
+		t.Fatalf("plan %s: %v", costExpression(), err)
+	}
 
-	// The exact field name matters and is not guessable: agentgateway's LLM CEL
-	// context is camelCase and groups the realized cost under `llm.cost`, which
-	// is itself absent for a model that could not be priced. An expression
-	// naming a field that does not exist is an evaluation error rather than a
-	// false has(), so the descriptor is dropped and the budget silently stops
-	// being enforced. Verified against v1.5.0 on a cluster.
-	if !strings.Contains(expr, "has(llm.cost)") {
-		t.Errorf("the cost expression must test for a priced cost before using it: %s", expr)
+	// agentgateway exposes the realized cost as a float, under an object that
+	// is absent when the model could not be priced.
+	cost := func(dollars float64) map[string]any {
+		return map[string]any{"cost": map[string]any{"total": dollars}}
 	}
-	if !strings.Contains(expr, "llm.cost.total") {
-		t.Errorf("the cost expression must read the realized cost from llm.cost.total: %s", expr)
+	tests := []struct {
+		name string
+		llm  map[string]any
+		want int64
+	}{
+		{name: "a priced request is charged its cost in micro-dollars", llm: cost(0.0075), want: 7_500},
+		{name: "a request above a dollar", llm: cost(1.5), want: 1_500_000},
+		{name: "an unpriced request is charged the fallback", llm: map[string]any{}, want: unpricedRequestMicroDollars},
+		{name: "a request priced at zero is charged the fallback", llm: cost(0), want: unpricedRequestMicroDollars},
+		{name: "a request below one micro-dollar is charged the fallback", llm: cost(0.0000004), want: unpricedRequestMicroDollars},
 	}
-	if strings.Contains(expr, "llm.total_cost") {
-		t.Errorf("llm.total_cost does not exist in agentgateway: %s", expr)
-	}
-	// The fallback must be a positive flat charge. Charging nothing for what
-	// cannot be priced turns an unpriced model into an unmetered one, which is
-	// the failure this feature exists to prevent.
-	if !strings.Contains(expr, "1000") {
-		t.Errorf("the cost expression must charge a pessimistic fallback: %s", expr)
-	}
-	if unpricedRequestMicroDollars <= 0 {
-		t.Errorf("the unpriced fallback must be positive, got %d", unpricedRequestMicroDollars)
-	}
-	// The realized cost is scaled to micro-dollars, matching what the budget is
-	// stored in.
-	if !strings.Contains(expr, "1000000") {
-		t.Errorf("the cost expression must scale dollars to micro-dollars: %s", expr)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := program.Eval(map[string]any{"llm": tt.llm})
+			if err != nil {
+				t.Fatalf("the descriptor would be skipped: %v", err)
+			}
+			if got.Value() != tt.want {
+				t.Errorf("charged %v, want %d", got.Value(), tt.want)
+			}
+		})
 	}
 }
