@@ -126,6 +126,16 @@ func costExpression() string {
 		fallback
 }
 
+// unexpiredExpression is true while a participant key is within its TTL.
+//
+// request.startTime is the gateway's own clock, the only one its CEL offers.
+// A registration with no expiry passes: every one this operator writes has an
+// expiry, so it belongs to a key a cluster operator registered by hand. An
+// expiry that does not parse is an evaluation error, which refuses that key and
+// no other.
+const unexpiredExpression = `!has(apiKey.` + metadataKeyExpiresAt + `) || ` +
+	`timestamp(apiKey.` + metadataKeyExpiresAt + `) > request.startTime`
+
 // MicroDollarsPerDollar mirrors the API package's constant, so the CEL
 // expression and the parsed budget scale by the same factor.
 const MicroDollarsPerDollar = agentgatewayv1alpha1.MicroDollarsPerDollar
@@ -192,7 +202,8 @@ func (r *AgentGatewayPlatformReconciler) ensurePolicy(ctx context.Context, names
 }
 
 // renderPolicySpec builds the policy that authenticates participant keys,
-// enforces token budgets and names the session in the access log.
+// refuses expired ones, enforces budgets and names the session in the access
+// log.
 //
 // Split out as a pure function so the descriptor shape: the part that is easy
 // to get subtly wrong and expensive to debug on a cluster, is unit-testable.
@@ -245,6 +256,16 @@ func renderPolicySpec(failureMode agentgatewayv1alpha1.RateLimitFailureMode, nam
 					"matchLabels": map[string]any{
 						agentgatewayv1alpha1.RegistrationLabel: "true",
 					},
+				},
+			},
+			// Runs after authentication, so apiKey is known, and before the
+			// rate limit, so a refused request costs no budget. Require rather
+			// than Deny: agentgateway lets a request through when a Deny rule
+			// fails to evaluate.
+			"authorization": map[string]any{
+				"action": "Require",
+				"policy": map[string]any{
+					"matchExpressions": []any{unexpiredExpression},
 				},
 			},
 			"rateLimit": map[string]any{

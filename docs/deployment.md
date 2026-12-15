@@ -397,7 +397,10 @@ export ANTHROPIC_BASE_URL="${OPENAI_BASE_URL%/v1}"
 export ANTHROPIC_API_KEY="$OPENAI_API_KEY"
 ```
 
-`ttl` defaults to `4h`.
+`ttl` is how long the key works, and defaults to `4h`. The gateway refuses it
+with a `403` from then on, whether or not the operator is running, and the
+operator removes the registration within a minute, after which the key is unknown
+and gets a `401`. A session that ends earlier takes its key with it.
 
 `tokenBudget` is an override, not a setting. Leave it out and the session
 inherits whatever the cluster operator configured on the catalog, so the
@@ -807,6 +810,18 @@ kubectl get configmap "$SESSION-agentgateway" -n agentgateway-system
 
 If the Secret exists but the registration does not, the session did not reach
 `Ready`, check its conditions.
+
+### An attendee gets 403
+
+Their key is past its `ttl`. The grant says when it expired:
+
+```console
+kubectl get agentgatewaysession "$SESSION" -n "$WORKSHOP_NAMESPACE" \
+  -o jsonpath='{.status.expiresAt}{"\n"}'
+```
+
+Give the workshop a `ttl` longer than its sessions last. If that time is still
+ahead, compare the clock of the node the gateway runs on.
 
 ### An attendee gets 404 on the model
 
