@@ -276,9 +276,9 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
 
 			// A cluster operator changes what sits behind `fast`.
-			live := getCatalog()
-			live.Spec.Models[0].Model = "gpt-4o"
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			updateCatalog(func(live *agentgatewayv1alpha1.AgentGatewayCatalog) {
+				live.Spec.Models[0].Model = "gpt-4o"
+			})
 
 			Eventually(func() string {
 				internal := newModel()
@@ -394,9 +394,9 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
 
 			gateway.setSilent(true)
-			live := getCatalog()
-			live.Spec.Models[0].Model = "gpt-4o"
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			updateCatalog(func(live *agentgatewayv1alpha1.AgentGatewayCatalog) {
+				live.Spec.Models[0].Model = "gpt-4o"
+			})
 
 			Eventually(func() string {
 				return catalogConditionReason(agentgatewayv1alpha1.ConditionModelsAccepted)
@@ -431,9 +431,9 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			}
 
 			// The cluster operator withdraws `smart`.
-			live := getCatalog()
-			live.Spec.Models = []agentgatewayv1alpha1.CatalogModel{defaultCatalogModel()}
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			updateCatalog(func(live *agentgatewayv1alpha1.AgentGatewayCatalog) {
+				live.Spec.Models = []agentgatewayv1alpha1.CatalogModel{defaultCatalogModel()}
+			})
 
 			for _, name := range []string{"smart", "smart-upstream"} {
 				Eventually(func() bool {
@@ -482,9 +482,9 @@ var _ = Describe("AgentGatewayCatalog reconciler", func() {
 			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
 
 			// Force a reconcile that runs the prune.
-			live := getCatalog()
-			live.Spec.Models[0].Model = "gpt-4o"
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			updateCatalog(func(live *agentgatewayv1alpha1.AgentGatewayCatalog) {
+				live.Spec.Models[0].Model = "gpt-4o"
+			})
 
 			Eventually(func() string {
 				internal := newModel()

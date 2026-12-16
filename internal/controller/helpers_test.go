@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"reflect"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -10,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
@@ -50,6 +53,54 @@ func getPlatform() *agentgatewayv1alpha1.AgentGatewayPlatform {
 	Expect(k8sClient.Get(ctx,
 		types.NamespacedName{Name: agentgatewayv1alpha1.SingletonName}, platform)).To(Succeed())
 	return platform
+}
+
+// updateObject edits an object that the operator also writes, and returns it as
+// written. Only the kind, the namespace and the name of named are used.
+//
+// The operator can write the object between a spec's read and its write, which
+// the API server refuses as a conflict. The edit is then made again on what the
+// operator wrote.
+func updateObject[T client.Object](named T, edit func(live T)) T {
+	GinkgoHelper()
+	return editObject(named, edit, func(live T) error {
+		return k8sClient.Update(ctx, live)
+	})
+}
+
+// updateObjectStatus is updateObject for the status, where a spec stands in for
+// the controller that reports it.
+func updateObjectStatus[T client.Object](named T, edit func(live T)) T {
+	GinkgoHelper()
+	return editObject(named, edit, func(live T) error {
+		return k8sClient.Status().Update(ctx, live)
+	})
+}
+
+func editObject[T client.Object](named T, edit func(live T), write func(live T) error) T {
+	GinkgoHelper()
+
+	var live T
+	Expect(retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		// Empty each time, so nothing of the last attempt stays in it. The kind
+		// is for unstructured objects, which have no other way to know it.
+		live = reflect.New(reflect.TypeOf(named).Elem()).Interface().(T)
+		live.GetObjectKind().SetGroupVersionKind(named.GetObjectKind().GroupVersionKind())
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(named), live); err != nil {
+			return err
+		}
+		edit(live)
+		return write(live)
+	})).To(Succeed())
+	return live
+}
+
+// updatePlatform edits the platform declaration.
+func updatePlatform(edit func(live *agentgatewayv1alpha1.AgentGatewayPlatform)) *agentgatewayv1alpha1.AgentGatewayPlatform {
+	GinkgoHelper()
+	return updateObject(&agentgatewayv1alpha1.AgentGatewayPlatform{
+		ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
+	}, edit)
 }
 
 // conditionStatus reads one condition's status, returning Unknown when it is
@@ -134,13 +185,14 @@ func markDeploymentAvailable(namespace, name string) {
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	deploy.Status.Conditions = []appsv1.DeploymentCondition{{
-		Type:               appsv1.DeploymentAvailable,
-		Status:             corev1.ConditionTrue,
-		Reason:             "MinimumReplicasAvailable",
-		LastTransitionTime: metav1.Now(),
-	}}
-	Expect(k8sClient.Status().Update(ctx, deploy)).To(Succeed())
+	updateObjectStatus(deploy, func(live *appsv1.Deployment) {
+		live.Status.Conditions = []appsv1.DeploymentCondition{{
+			Type:               appsv1.DeploymentAvailable,
+			Status:             corev1.ConditionTrue,
+			Reason:             "MinimumReplicasAvailable",
+			LastTransitionTime: metav1.Now(),
+		}}
+	})
 }
 
 // createAcceptedGatewayClass stands in for agentgateway's own controller, which
@@ -191,26 +243,28 @@ func markGatewayProgrammed(namespace, name string) {
 	GinkgoHelper()
 
 	gw := newGateway()
-	Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, gw)).To(Succeed())
-	Expect(unstructured.SetNestedSlice(gw.Object, []any{
-		map[string]any{
-			"type":               "Programmed",
-			"status":             string(metav1.ConditionTrue),
-			"reason":             "Programmed",
-			"message":            "programmed by the test fixture",
-			"lastTransitionTime": metav1.Now().Format("2006-01-02T15:04:05Z"),
-			"observedGeneration": int64(1),
-		},
-		map[string]any{
-			"type":               "Accepted",
-			"status":             string(metav1.ConditionTrue),
-			"reason":             "Accepted",
-			"message":            "accepted by the test fixture",
-			"lastTransitionTime": metav1.Now().Format("2006-01-02T15:04:05Z"),
-			"observedGeneration": int64(1),
-		},
-	}, "status", "conditions")).To(Succeed())
-	Expect(k8sClient.Status().Update(ctx, gw)).To(Succeed())
+	gw.SetNamespace(namespace)
+	gw.SetName(name)
+	updateObjectStatus(gw, func(live *unstructured.Unstructured) {
+		Expect(unstructured.SetNestedSlice(live.Object, []any{
+			map[string]any{
+				"type":               "Programmed",
+				"status":             string(metav1.ConditionTrue),
+				"reason":             "Programmed",
+				"message":            "programmed by the test fixture",
+				"lastTransitionTime": metav1.Now().Format("2006-01-02T15:04:05Z"),
+				"observedGeneration": int64(1),
+			},
+			map[string]any{
+				"type":               "Accepted",
+				"status":             string(metav1.ConditionTrue),
+				"reason":             "Accepted",
+				"message":            "accepted by the test fixture",
+				"lastTransitionTime": metav1.Now().Format("2006-01-02T15:04:05Z"),
+				"observedGeneration": int64(1),
+			},
+		}, "status", "conditions")).To(Succeed())
+	})
 }
 
 // ensureNamespaceExists creates a namespace if it is not already there.

@@ -469,17 +469,18 @@ var _ = Describe("AgentGatewayPlatform reconciler", func() {
 			// Rewind the listener to the pre-fix shape: namespaces only, no
 			// kinds, exactly as an earlier build wrote it.
 			gw := newGateway()
-			Expect(k8sClient.Get(ctx,
-				types.NamespacedName{Namespace: testGatewayNamespace, Name: GatewayName}, gw)).To(Succeed())
-			listeners, _, err := unstructured.NestedSlice(gw.Object, "spec", "listeners")
-			Expect(err).NotTo(HaveOccurred())
-			listener, _ := listeners[0].(map[string]any)
-			listener["allowedRoutes"] = map[string]any{
-				"namespaces": map[string]any{"from": "All"},
-			}
-			listeners[0] = listener
-			Expect(unstructured.SetNestedSlice(gw.Object, listeners, "spec", "listeners")).To(Succeed())
-			Expect(k8sClient.Update(ctx, gw)).To(Succeed())
+			gw.SetNamespace(testGatewayNamespace)
+			gw.SetName(GatewayName)
+			updateObject(gw, func(live *unstructured.Unstructured) {
+				listeners, _, err := unstructured.NestedSlice(live.Object, "spec", "listeners")
+				Expect(err).NotTo(HaveOccurred())
+				listener, _ := listeners[0].(map[string]any)
+				listener["allowedRoutes"] = map[string]any{
+					"namespaces": map[string]any{"from": "All"},
+				}
+				listeners[0] = listener
+				Expect(unstructured.SetNestedSlice(live.Object, listeners, "spec", "listeners")).To(Succeed())
+			})
 
 			Eventually(func() bool {
 				live := newGateway()
@@ -739,9 +740,9 @@ var _ = Describe("AgentGatewayPlatform reconciler", func() {
 			// setting at its current value changes the generation without
 			// changing anything the converge would render, which is exactly the
 			// case under test.
-			platform := getPlatform()
-			platform.Spec.GatewayAPI = agentgatewayv1alpha1.GatewayAPIExisting
-			Expect(k8sClient.Update(ctx, platform)).To(Succeed())
+			platform := updatePlatform(func(live *agentgatewayv1alpha1.AgentGatewayPlatform) {
+				live.Spec.GatewayAPI = agentgatewayv1alpha1.GatewayAPIExisting
+			})
 
 			Eventually(func() int64 {
 				return getPlatform().Status.ObservedGeneration

@@ -232,12 +232,9 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			firstResourceVersion := cm.ResourceVersion
 
 			// Force another reconcile by bumping the spec.
-			live := &agentgatewayv1alpha1.AgentGatewaySession{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Namespace: workshopNamespace, Name: "ws-004",
-			}, live)).To(Succeed())
-			live.Spec.TokenBudget = agentgatewayv1alpha1.TokenBudgetValue(200000)
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			edited := updateObject(session, func(live *agentgatewayv1alpha1.AgentGatewaySession) {
+				live.Spec.TokenBudget = agentgatewayv1alpha1.TokenBudgetValue(200000)
+			})
 
 			Eventually(func() int64 {
 				got := &agentgatewayv1alpha1.AgentGatewaySession{}
@@ -247,7 +244,7 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 					return 0
 				}
 				return got.Status.ObservedGeneration
-			}, pollTimeout, pollInterval).Should(Equal(live.Generation))
+			}, pollTimeout, pollInterval).Should(Equal(edited.Generation))
 
 			Expect(readKey("ws-004")).To(Equal(firstKey),
 				"a reconcile must never rotate a live attendee's key")
@@ -294,12 +291,9 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			// Force a reconcile that changes nothing the registration carries.
 			// An annotation bumps the generation without touching the budget,
 			// the TTL or the key.
-			live := &agentgatewayv1alpha1.AgentGatewaySession{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Namespace: workshopNamespace, Name: "ws-013",
-			}, live)).To(Succeed())
-			live.Annotations = map[string]string{"example.com/nudge": "1"}
-			Expect(k8sClient.Update(ctx, live)).To(Succeed())
+			updateObject(session, func(live *agentgatewayv1alpha1.AgentGatewaySession) {
+				live.Annotations = map[string]string{"example.com/nudge": "1"}
+			})
 
 			Consistently(func() string {
 				got := &corev1.ConfigMap{}
@@ -1250,12 +1244,11 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			// Wedge the registration: a finalizer nothing will ever remove means
 			// the delete is accepted but never completes, so the ConfigMap
 			// stays and the operator's cleanup can never succeed.
-			cm := &corev1.ConfigMap{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
+			updateObject(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 				Namespace: testGatewayNamespace, Name: "ws-011-agentgateway",
-			}, cm)).To(Succeed())
-			cm.Finalizers = []string{"example.test/never-removed"}
-			Expect(k8sClient.Update(ctx, cm)).To(Succeed())
+			}}, func(live *corev1.ConfigMap) {
+				live.Finalizers = []string{"example.test/never-removed"}
+			})
 
 			live := &agentgatewayv1alpha1.AgentGatewaySession{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{
