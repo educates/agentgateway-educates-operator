@@ -177,6 +177,17 @@ readiness. Watch it with:
 kubectl get agentgatewayplatform cluster -w
 ```
 
+Once the platform is `Ready`, the operator checks it every minute. It puts back
+the API-key policy, the rate-limit service and the counter store when they were
+deleted or changed by hand, and the Gateway when it was deleted. Set what you
+want to change on the platform or the catalog instead.
+
+**Without the API-key policy the gateway answers anyone who reaches it**, on
+your provider credential and with no budget, so a policy deleted by mistake
+leaves it open for up to a minute. Keep write access to the gateway namespace to
+cluster operators. The operator doesn't repair the objects of agentgateway's own
+charts, such as its control plane.
+
 ### Running on an existing agentgateway
 
 On a cluster that already runs agentgateway, have the operator use that

@@ -41,6 +41,15 @@ const PlatformFinalizer = "agentgatewayplatform.agentgateway.operators.educates.
 // created by agentgateway's controller.
 const requeueShort = 15 * time.Second
 
+// DefaultRecheckInterval is how often an installed platform is checked, and
+// what was deleted or changed behind the operator's back put back.
+//
+// What matters most is the API-key policy: without it the gateway answers
+// requests that carry no key. On a timer rather than a watch, because
+// agentgateway's CRDs arrive after this operator starts, so a watch on its kinds
+// could not be set up with the controller.
+const DefaultRecheckInterval = time.Minute
+
 // AgentGatewayPlatformReconciler installs and owns the running gateway.
 type AgentGatewayPlatformReconciler struct {
 	client.Client
@@ -51,6 +60,10 @@ type AgentGatewayPlatformReconciler struct {
 	// Helm store: the real one needs a cluster Helm can apply manifests to,
 	// which envtest is not.
 	HelmClientFor func(namespace string) (*helm.Client, error)
+
+	// RecheckInterval is how often an installed platform is checked. Zero means
+	// DefaultRecheckInterval.
+	RecheckInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewayplatforms,verbs=get;list;watch;create;update;patch;delete
@@ -194,20 +207,12 @@ func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, p
 		return ctrl.Result{}, err
 	}
 
-	// Step 7: readiness. Gates on Programmed plus the data-plane Deployment,
-	// never on the Gateway's addresses (ADR-0005).
-	if done, res, err := r.reconcileGatewayReady(ctx, platform, namespace); !done {
-		return res, err
-	}
-
-	// Step 8: the rate-limit service and its counter store, so budgets can be
-	// enforced before any key exists to enforce them against.
-	if done, res, err := r.reconcileRateLimit(ctx, platform, namespace); !done {
-		return res, err
-	}
-
-	// Step 9: the single API-key policy. Last, because it targets the Gateway
-	// and references the rate-limit Service, both of which must exist first.
+	// Step 7: the single API-key policy. Before anything is waited for, because
+	// the gateway serves without it, to anyone: a rate-limit service that does
+	// not start must not keep a deleted policy from coming back. The policy
+	// names the rate-limit Service, which the first install has yet to create.
+	// Until it exists, agentgateway still refuses a request without a key, and
+	// fails one with a key.
 	if err := r.ensurePolicy(ctx, namespace); err != nil {
 		setCondition(&platform.Status.Conditions, platform.Generation,
 			agentgatewayv1alpha1.ConditionPolicyReady, metav1.ConditionFalse,
@@ -222,8 +227,27 @@ func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, p
 		agentgatewayv1alpha1.ConditionPolicyReady, metav1.ConditionTrue,
 		agentgatewayv1alpha1.ReasonReady, "the API-key policy is applied")
 
+	// Step 8: readiness. Gates on Programmed plus the data-plane Deployment,
+	// never on the Gateway's addresses (ADR-0005).
+	if done, res, err := r.reconcileGatewayReady(ctx, platform, namespace); !done {
+		return res, err
+	}
+
+	// Step 9: the rate-limit service and its counter store, so budgets can be
+	// enforced before any key exists to enforce them against.
+	if done, res, err := r.reconcileRateLimit(ctx, platform, namespace); !done {
+		return res, err
+	}
+
 	r.markReady(platform, namespace)
-	return ctrl.Result{}, r.updateStatus(ctx, platform)
+	return ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
+}
+
+func (r *AgentGatewayPlatformReconciler) recheckInterval() time.Duration {
+	if r.RecheckInterval > 0 {
+		return r.RecheckInterval
+	}
+	return DefaultRecheckInterval
 }
 
 // requireExternalInstallation gates on agentgateway's CRDs, the one sign of an
@@ -552,7 +576,7 @@ func (r *AgentGatewayPlatformReconciler) handleReleaseResult(
 			agentgatewayv1alpha1.ReasonReleaseConflict,
 			fmt.Sprintf("Helm release %q is owned by someone else; %s", service, useExternalHint))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		return false, ctrl.Result{}, r.updateStatus(ctx, platform)
+		return false, ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
 
 	case helm.ActionHeldFailed:
 		setCondition(&platform.Status.Conditions, platform.Generation,
@@ -560,7 +584,7 @@ func (r *AgentGatewayPlatformReconciler) handleReleaseResult(
 			agentgatewayv1alpha1.ReasonFailed,
 			helm.FailureMessage(res.Release, fmt.Sprintf("%s Helm release is in a failed state", service)))
 		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		return false, ctrl.Result{}, r.updateStatus(ctx, platform)
+		return false, ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
 
 	case helm.ActionRepairedRollback:
 		setCondition(&platform.Status.Conditions, platform.Generation,

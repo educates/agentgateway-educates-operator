@@ -13,6 +13,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
 )
@@ -64,7 +65,10 @@ func (r *AgentGatewayPlatformReconciler) reconcileRateLimit(ctx context.Context,
 				agentgatewayv1alpha1.ConditionRateLimitReady, metav1.ConditionFalse,
 				agentgatewayv1alpha1.ReasonFailed, err.Error())
 			platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-			return false, ctrl.Result{}, r.updateStatus(ctx, platform)
+			if statusErr := r.updateStatus(ctx, platform); statusErr != nil {
+				logf.FromContext(ctx).Error(statusErr, "recording a rate-limit failure")
+			}
+			return false, ctrl.Result{}, err
 		}
 	}
 
