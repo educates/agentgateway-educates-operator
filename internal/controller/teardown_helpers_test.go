@@ -122,18 +122,6 @@ func createExternalPlatform(namespace string) {
 	})).To(Succeed())
 }
 
-// updatePlatform edits the platform's spec, retrying over the operator's own
-// writes.
-func updatePlatform(edit func(*agentgatewayv1alpha1.AgentGatewayPlatform)) {
-	GinkgoHelper()
-
-	Eventually(func() error {
-		platform := getPlatform()
-		edit(platform)
-		return k8sClient.Update(ctx, platform)
-	}, pollTimeout, pollInterval).Should(Succeed())
-}
-
 // deletePlatformAndWait deletes the platform and waits for its teardown.
 func deletePlatformAndWait() {
 	GinkgoHelper()

@@ -56,6 +56,14 @@ func getCatalog() *agentgatewayv1alpha1.AgentGatewayCatalog {
 	return catalog
 }
 
+// updateCatalog edits the catalog declaration, as a cluster operator does.
+func updateCatalog(edit func(live *agentgatewayv1alpha1.AgentGatewayCatalog)) {
+	GinkgoHelper()
+	updateObject(&agentgatewayv1alpha1.AgentGatewayCatalog{
+		ObjectMeta: metav1.ObjectMeta{Name: agentgatewayv1alpha1.SingletonName},
+	}, edit)
+}
+
 func catalogCondition(condType string) metav1.ConditionStatus {
 	catalog := &agentgatewayv1alpha1.AgentGatewayCatalog{}
 	if err := k8sClient.Get(ctx,
