@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	crconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -288,22 +289,28 @@ var _ = Describe("AgentGatewaySession reconciler", func() {
 			}, cm)).To(Succeed())
 			firstResourceVersion := cm.ResourceVersion
 
-			// Force a reconcile that changes nothing the registration carries.
-			// An annotation bumps the generation without touching the budget,
-			// the TTL or the key.
-			updateObject(session, func(live *agentgatewayv1alpha1.AgentGatewaySession) {
-				live.Annotations = map[string]string{"example.com/nudge": "1"}
+			// The expiry is registered to the second. Let one pass, or an expiry
+			// that moves with every reconcile could still look the same.
+			time.Sleep(time.Second)
+
+			// Restate the TTL in other units. That is a new generation of the
+			// grant, so it is reconciled, and the expiry comes out the same.
+			edited := updateObject(session, func(live *agentgatewayv1alpha1.AgentGatewaySession) {
+				live.Spec.TTL = "240m"
 			})
 
-			Consistently(func() string {
-				got := &corev1.ConfigMap{}
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Namespace: testGatewayNamespace, Name: "ws-013-agentgateway",
-				}, got); err != nil {
-					return ""
+			// The status is written last, so by the time it reports the new
+			// generation the registration has been dealt with.
+			Eventually(func() int64 {
+				got := &agentgatewayv1alpha1.AgentGatewaySession{}
+				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(session), got); err != nil {
+					return 0
 				}
-				return got.ResourceVersion
-			}, "2s", pollInterval).Should(Equal(firstResourceVersion),
+				return got.Status.ObservedGeneration
+			}, pollTimeout, pollInterval).Should(Equal(edited.Generation))
+
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cm), cm)).To(Succeed())
+			Expect(cm.ResourceVersion).To(Equal(firstResourceVersion),
 				"an unchanged registration must not be rewritten")
 		})
 	})
