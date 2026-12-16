@@ -60,11 +60,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileRateLimit(ctx context.Context,
 		r.ensureRateLimitService,
 	} {
 		if err := step(ctx, platform, namespace); err != nil {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionRateLimitReady, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonFailed, err.Error())
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-			return false, ctrl.Result{}, r.updateStatus(ctx, platform)
+			res, err := r.reportFailure(ctx, platform,
+				agentgatewayv1alpha1.ConditionRateLimitReady, agentgatewayv1alpha1.ReasonFailed, err)
+			return false, res, err
 		}
 	}
 
@@ -81,12 +79,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileRateLimit(ctx context.Context,
 			return false, ctrl.Result{}, err
 		}
 		if !available {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionRateLimitReady, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonWaiting,
+			return r.waitFor(ctx, platform,
+				agentgatewayv1alpha1.ConditionRateLimitReady, agentgatewayv1alpha1.ReasonWaiting,
 				fmt.Sprintf("waiting for the %s Deployment to become available", name))
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
 	}
 

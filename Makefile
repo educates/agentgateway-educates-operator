@@ -106,8 +106,10 @@ vet: ## Run go vet.
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run tests (envtest, excluding e2e).
+	@# The controller suite takes ten minutes or more, and ten is go test's
+	@# default timeout.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
-		go test $$(go list ./... | grep -v /test/e2e) -coverprofile cover.out
+		go test $$(go list ./... | grep -v /test/e2e) -coverprofile cover.out -timeout 20m
 
 .PHONY: test-e2e
 test-e2e: ## Run the e2e test against the current cluster. See ci-e2e for the full path.
