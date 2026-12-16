@@ -182,6 +182,11 @@ the API-key policy, the rate-limit service and the counter store when they were
 deleted or changed by hand, and the Gateway when it was deleted. Set what you
 want to change on the platform or the catalog instead.
 
+A platform that has lost something it needs, such as its rate-limit service, is
+no longer `Ready`, and its conditions say what is missing. The catalog follows
+it, so new sessions wait until the platform is back, rather than start with a
+key that doesn't work. Sessions that are already running keep their key.
+
 **Without the API-key policy the gateway answers anyone who reaches it**, on
 your provider credential and with no budget, so a policy deleted by mistake
 leaves it open for up to a minute. Keep write access to the gateway namespace to

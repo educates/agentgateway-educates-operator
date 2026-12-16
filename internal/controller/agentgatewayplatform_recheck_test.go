@@ -156,6 +156,56 @@ var _ = Describe("AgentGatewayPlatform recheck", func() {
 			To(Equal(metav1.ConditionFalse))
 	})
 
+	// The catalog, and with it every new grant, goes by Ready alone. A key handed
+	// out while a step is missing doesn't work.
+	It("is not ready while anything it needs is missing, and says what", func() {
+		installPlatform()
+
+		readyMessage := func() string {
+			platform := getPlatform()
+			cond := findCondition(platform.Status.Conditions, agentgatewayv1alpha1.ConditionReady)
+			if cond == nil || cond.Status != metav1.ConditionFalse {
+				return ""
+			}
+			return cond.Message
+		}
+		deleteDeployment := func(name string) {
+			GinkgoHelper()
+			Expect(k8sClient.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace, Name: name,
+			}})).To(Succeed())
+		}
+
+		// From the last step back to the first, since the first one missing is
+		// the one reported.
+		deleteDeployment(RateLimitServiceName)
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring(RateLimitServiceName))
+		deleteDeployment(redisName)
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring(redisName))
+		deleteDeployment(GatewayName)
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring("data-plane Deployment"))
+
+		gateway := newGateway()
+		gateway.SetNamespace(namespace)
+		gateway.SetName(GatewayName)
+		updateObjectStatus(gateway, func(live *unstructured.Unstructured) {
+			unstructured.RemoveNestedField(live.Object, "status", "conditions")
+		})
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring("Programmed"))
+
+		class := newGatewayClass()
+		class.SetName(GatewayClassName)
+		Expect(k8sClient.Delete(ctx, class)).To(Succeed())
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring("GatewayClass"))
+		deleteDeployment(AgentgatewayReleaseName)
+		Eventually(readyMessage, pollTimeout, pollInterval).Should(ContainSubstring("control-plane Deployment"))
+
+		driveToReadyIn(namespace)
+		Eventually(func() metav1.ConditionStatus {
+			return conditionStatus(agentgatewayv1alpha1.ConditionReady)
+		}, pollTimeout, pollInterval).Should(Equal(metav1.ConditionTrue))
+	})
+
 	It("recovers by itself from a rate-limit service it could not write", func() {
 		ensureNamespaceExists(namespace)
 
@@ -181,6 +231,8 @@ var _ = Describe("AgentGatewayPlatform recheck", func() {
 		Eventually(func() string {
 			return conditionReason(agentgatewayv1alpha1.ConditionRateLimitReady)
 		}, pollTimeout, pollInterval).Should(Equal(agentgatewayv1alpha1.ReasonFailed))
+		Expect(conditionReason(agentgatewayv1alpha1.ConditionReady)).
+			To(Equal(agentgatewayv1alpha1.ReasonFailed))
 
 		Expect(k8sClient.Delete(ctx, inTheWay)).To(Succeed())
 		Eventually(func() error {

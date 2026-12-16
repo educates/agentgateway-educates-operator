@@ -115,7 +115,8 @@ func (r *AgentGatewayPlatformReconciler) Reconcile(ctx context.Context, req ctrl
 	log.V(1).Info("reconciling platform", "provider", platform.Spec.Provider)
 
 	if err := r.drainPrevious(ctx, platform); err != nil {
-		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed,
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonFailed,
 			fmt.Errorf("remove what the previous configuration installed: %w", err))
 	}
 	platform.Status.GatewayNamespace = platform.GatewayNamespace()
@@ -123,16 +124,44 @@ func (r *AgentGatewayPlatformReconciler) Reconcile(ctx context.Context, req ctrl
 	return r.reconcileInstall(ctx, platform)
 }
 
+// setNotReady records the step that stands in the way, on its own condition and
+// on Ready.
+//
+// On Ready as well for a platform that was ready before. The catalog, and with
+// it every new grant, goes by that condition alone, and a key handed out while a
+// step is missing doesn't work.
+func setNotReady(platform *agentgatewayv1alpha1.AgentGatewayPlatform, condType, reason, message string) {
+	for _, t := range []string{condType, agentgatewayv1alpha1.ConditionReady} {
+		setCondition(&platform.Status.Conditions, platform.Generation,
+			t, metav1.ConditionFalse, reason, message)
+	}
+}
+
+// waitFor records what the platform is waiting for, to look again shortly.
+func (r *AgentGatewayPlatformReconciler) waitFor(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, condType, reason, message string) (bool, ctrl.Result, error) {
+	setNotReady(platform, condType, reason, message)
+	platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
+	return false, ctrl.Result{RequeueAfter: min(requeueShort, r.recheckInterval())}, r.updateStatus(ctx, platform)
+}
+
+// hold records what only a cluster operator can put right. Retrying wouldn't
+// help, so it is looked at again no sooner than an installed platform is.
+func (r *AgentGatewayPlatformReconciler) hold(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, condType, reason, message string) (bool, ctrl.Result, error) {
+	setNotReady(platform, condType, reason, message)
+	platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
+	return false, ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
+}
+
 // reportFailure records an error on the status before returning it for a retry.
 // An error only in the operator's log leaves a cluster operator looking at a
 // platform that says nothing at all.
-func (r *AgentGatewayPlatformReconciler) reportFailure(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, reason string, err error) (ctrl.Result, error) {
-	for _, condType := range []string{
-		agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ConditionReady,
-	} {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			condType, metav1.ConditionFalse, reason, err.Error())
+func (r *AgentGatewayPlatformReconciler) reportFailure(ctx context.Context, platform *agentgatewayv1alpha1.AgentGatewayPlatform, condType, reason string, err error) (ctrl.Result, error) {
+	// Somebody else wrote the object first. The retry that follows at once
+	// settles it, and it says nothing about the platform.
+	if apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
 	}
+	setNotReady(platform, condType, reason, err.Error())
 	platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
 	if statusErr := r.updateStatus(ctx, platform); statusErr != nil {
 		logf.FromContext(ctx).Error(statusErr, "recording a failure")
@@ -192,7 +221,8 @@ func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, p
 	// Service is ClusterIP from the start. The overlay is retroactive, so the
 	// order is belt-and-braces rather than load-bearing.
 	if err := r.ensureParameters(ctx, platform, namespace); err != nil {
-		return ctrl.Result{}, err
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonFailed, err)
 	}
 
 	// Step 5: wait for the GatewayClass. agentgateway's own controller creates
@@ -204,7 +234,8 @@ func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, p
 
 	// Step 6: the Gateway. Creating it is what causes data-plane pods to appear.
 	if err := r.ensureGateway(ctx, platform, namespace); err != nil {
-		return ctrl.Result{}, err
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonFailed, err)
 	}
 
 	// Step 7: the single API-key policy. Before anything is waited for, because
@@ -214,14 +245,8 @@ func (r *AgentGatewayPlatformReconciler) reconcileInstall(ctx context.Context, p
 	// Until it exists, agentgateway still refuses a request without a key, and
 	// fails one with a key.
 	if err := r.ensurePolicy(ctx, namespace); err != nil {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionPolicyReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonFailed, err.Error())
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		if statusErr := r.updateStatus(ctx, platform); statusErr != nil {
-			logf.FromContext(ctx).Error(statusErr, "recording policy failure")
-		}
-		return ctrl.Result{}, err
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionPolicyReady, agentgatewayv1alpha1.ReasonFailed, err)
 	}
 	setCondition(&platform.Status.Conditions, platform.Generation,
 		agentgatewayv1alpha1.ConditionPolicyReady, metav1.ConditionTrue,
@@ -261,14 +286,8 @@ func (r *AgentGatewayPlatformReconciler) requireExternalInstallation(ctx context
 	if !present {
 		const message = "agentgateway's CRDs are not on this cluster: install agentgateway 1.6 or later, " +
 			"or use provider BundledAgentgateway to have this operator install it"
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionControlPlaneReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonNotFound, message)
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonNotFound, message)
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonNotFound, message)
 	}
 
 	setCondition(&platform.Status.Conditions, platform.Generation,
@@ -286,13 +305,16 @@ func (r *AgentGatewayPlatformReconciler) reportInstallFailure(ctx context.Contex
 		Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition",
 	})
 	if err := r.Get(ctx, types.NamespacedName{Name: "agentgatewaymodels." + AgentgatewayGroup}, crd); err != nil {
-		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed, installErr)
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonFailed, installErr)
 	}
 	owner, foreign := foreignRelease(crd, namespace)
 	if !foreign {
-		return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonFailed, installErr)
+		return r.reportFailure(ctx, platform,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonFailed, installErr)
 	}
-	return r.reportFailure(ctx, platform, agentgatewayv1alpha1.ReasonReleaseConflict,
+	return r.reportFailure(ctx, platform,
+		agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonReleaseConflict,
 		fmt.Errorf("agentgateway is already installed on this cluster, %s; %s: %w", owner, useExternalHint, installErr))
 }
 
@@ -361,12 +383,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayAPI(ctx context.Context
 		// they are a static, versioned artefact with no per-cluster variation,
 		// and applying them from a reconcile would need the operator to carry a
 		// second copy of Gateway API.
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionGatewayAPIReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayAPIReady, agentgatewayv1alpha1.ReasonWaiting,
 			"Gateway API CRDs are not present; they are installed by this operator's Helm chart")
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	setCondition(&platform.Status.Conditions, platform.Generation,
@@ -426,12 +445,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileControlPlane(ctx context.Conte
 		return false, ctrl.Result{}, err
 	}
 	if !available {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionControlPlaneReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionControlPlaneReady, agentgatewayv1alpha1.ReasonWaiting,
 			"waiting for the agentgateway control-plane Deployment to become available")
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	setCondition(&platform.Status.Conditions, platform.Generation,
@@ -452,23 +468,17 @@ func (r *AgentGatewayPlatformReconciler) waitForGatewayClass(ctx context.Context
 	err := r.Get(ctx, types.NamespacedName{Name: className}, gwc)
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonWaiting,
+			return r.waitFor(ctx, platform,
+				agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonWaiting,
 				fmt.Sprintf("waiting for agentgateway's controller to create GatewayClass %q", className))
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
 		return false, ctrl.Result{}, err
 	}
 
 	if !unstructuredConditionTrue(gwc, "Accepted") {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonWaiting,
 			fmt.Sprintf("GatewayClass %q has not reported Accepted", className))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	return true, ctrl.Result{}, nil
@@ -485,23 +495,17 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: GatewayName}, gw)
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonWaiting,
+			return r.waitFor(ctx, platform,
+				agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonWaiting,
 				fmt.Sprintf("Gateway %s/%s does not exist yet", namespace, GatewayName))
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
 		return false, ctrl.Result{}, err
 	}
 
 	if !unstructuredConditionTrue(gw, "Programmed") {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonWaiting,
 			fmt.Sprintf("Gateway %s/%s has not reported Programmed", namespace, GatewayName))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	// agentgateway names the data-plane Deployment after the Gateway.
@@ -510,12 +514,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileGatewayReady(ctx context.Conte
 		return false, ctrl.Result{}, err
 	}
 	if !available {
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionGatewayProgrammed, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			agentgatewayv1alpha1.ConditionGatewayProgrammed, agentgatewayv1alpha1.ReasonWaiting,
 			fmt.Sprintf("waiting for the data-plane Deployment %s/%s to become available", namespace, GatewayName))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 	}
 
 	setCondition(&platform.Status.Conditions, platform.Generation,
@@ -567,40 +568,23 @@ func (r *AgentGatewayPlatformReconciler) handleReleaseResult(
 	case helm.ActionRefusedNotOwned:
 		// The whole point of the ownership marker: report a conflict rather than
 		// taking over a release another operator owns and fighting it forever.
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			condType, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonReleaseConflict,
-			fmt.Sprintf("Helm release %q exists but is not owned by this operator; refusing to converge it", service))
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			agentgatewayv1alpha1.ConditionReady, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonReleaseConflict,
-			fmt.Sprintf("Helm release %q is owned by someone else; %s", service, useExternalHint))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		return false, ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
+		return r.hold(ctx, platform, condType, agentgatewayv1alpha1.ReasonReleaseConflict,
+			fmt.Sprintf("Helm release %q is owned by someone else, so this operator leaves it alone; %s",
+				service, useExternalHint))
 
 	case helm.ActionHeldFailed:
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			condType, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonFailed,
+		return r.hold(ctx, platform, condType, agentgatewayv1alpha1.ReasonFailed,
 			helm.FailureMessage(res.Release, fmt.Sprintf("%s Helm release is in a failed state", service)))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-		return false, ctrl.Result{RequeueAfter: r.recheckInterval()}, r.updateStatus(ctx, platform)
 
 	case helm.ActionRepairedRollback:
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			condType, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonInstalling,
+		return r.waitFor(ctx, platform,
+			condType, agentgatewayv1alpha1.ReasonInstalling,
 			fmt.Sprintf("rolled %s back to its last deployed revision; re-applying the desired configuration", service))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 
 	case helm.ActionWaitingUninstall:
-		setCondition(&platform.Status.Conditions, platform.Generation,
-			condType, metav1.ConditionFalse,
-			agentgatewayv1alpha1.ReasonWaiting,
+		return r.waitFor(ctx, platform,
+			condType, agentgatewayv1alpha1.ReasonWaiting,
 			fmt.Sprintf("%s is being uninstalled; waiting for teardown before re-converging", service))
-		platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-		return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 
 	default:
 		return true, ctrl.Result{}, nil

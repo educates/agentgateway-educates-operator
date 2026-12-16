@@ -13,7 +13,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	agentgatewayv1alpha1 "github.com/educates/agentgateway-educates-operator/api/agentgateway/v1alpha1"
 )
@@ -61,14 +60,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileRateLimit(ctx context.Context,
 		r.ensureRateLimitService,
 	} {
 		if err := step(ctx, platform, namespace); err != nil {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionRateLimitReady, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonFailed, err.Error())
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformFailed
-			if statusErr := r.updateStatus(ctx, platform); statusErr != nil {
-				logf.FromContext(ctx).Error(statusErr, "recording a rate-limit failure")
-			}
-			return false, ctrl.Result{}, err
+			res, err := r.reportFailure(ctx, platform,
+				agentgatewayv1alpha1.ConditionRateLimitReady, agentgatewayv1alpha1.ReasonFailed, err)
+			return false, res, err
 		}
 	}
 
@@ -85,12 +79,9 @@ func (r *AgentGatewayPlatformReconciler) reconcileRateLimit(ctx context.Context,
 			return false, ctrl.Result{}, err
 		}
 		if !available {
-			setCondition(&platform.Status.Conditions, platform.Generation,
-				agentgatewayv1alpha1.ConditionRateLimitReady, metav1.ConditionFalse,
-				agentgatewayv1alpha1.ReasonWaiting,
+			return r.waitFor(ctx, platform,
+				agentgatewayv1alpha1.ConditionRateLimitReady, agentgatewayv1alpha1.ReasonWaiting,
 				fmt.Sprintf("waiting for the %s Deployment to become available", name))
-			platform.Status.Phase = agentgatewayv1alpha1.PlatformInstalling
-			return false, ctrl.Result{RequeueAfter: requeueShort}, r.updateStatus(ctx, platform)
 		}
 	}
 
