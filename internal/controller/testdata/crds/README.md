@@ -13,12 +13,12 @@ Their schemas are large and would double the size of this directory for nothing.
 
 ## Provenance
 
-`agentgateway/`, extracted from the `agentgateway-crds` 1.8.1 chart, the same
+`agentgateway/`, extracted from the `agentgateway-crds` 1.9.0 chart, the same
 tarball embedded in `vendored-charts/`. The chart keeps them under `files/crds/`
 as compact JSON with a `.yaml` name, so they are copied unmodified.
 
 `gateway-api/`, from `sigs.k8s.io/gateway-api@v1.6.1`,
-`config/crd/standard/`. Standard channel, inside the range agentgateway 1.8.x
+`config/crd/standard/`. Standard channel, inside the range agentgateway 1.9.x
 supports (Gateway API 1.5 to 1.7).
 
 These are the same two files the chart ships in
