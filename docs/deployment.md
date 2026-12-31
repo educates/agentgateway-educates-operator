@@ -630,6 +630,68 @@ curl -s "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY" \
 Run it from a workshop session, where both variables are set. It also means that
 attendees can read the prices of the models they use.
 
+#### Giving a model a price
+
+You can price any model yourself, and a cost budget then charges it like any
+other: a model behind Ollama or Openrouter, a hosted one agentgateway no longer
+has a price for, or one you have a contracted rate for. Put the prices in a
+ConfigMap in the gateway's namespace, in US dollars per million tokens:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-prices
+  namespace: agentgateway-system
+data:
+  catalog.json: |
+    {
+      "providers": {
+        "openrouter": {
+          "models": {
+            "anthropic/claude-sonnet-5-6": {
+              "rates": { "input": "3", "output": "15" }
+            }
+          }
+        },
+        "ollama": {
+          "models": {
+            "llama3.2:latest": {
+              "rates": { "input": "0.10", "output": "0.40" }
+            }
+          }
+        }
+      }
+    }
+```
+
+The rates above are examples, so take yours from the provider's price list. Each
+model goes under agentgateway's own name for its provider, such as `ollama`,
+`openrouter`, `openai`, `anthropic`, `gcp.gemini`, `gcp.vertex_ai` or
+`aws.bedrock`. Spell the model exactly as in the `model` field of your catalog,
+the tag of an Ollama model included. Leave out the `metadata` field that a full
+agentgateway cost catalog has: without it your prices are added to the built-in
+ones, and with it one catalog replaces the other.
+
+Once the ConfigMap exists, name it on the `AgentgatewayParameters` that the
+operator created. The operator keeps the fields you add there:
+
+```console
+kubectl patch agentgatewayparameters agentgateway-educates \
+  --namespace agentgateway-system --type merge \
+  --patch '{"spec":{"modelCatalog":{"sources":[{"configMap":{"name":"model-prices"}}]}}}'
+```
+
+This replaces the gateway's pod. Later changes to the ConfigMap need no restart,
+and take effect within a minute or two. On an `ExternalAgentgateway` platform both
+objects go in the namespace of the operator's Gateway, `agentgateway-educates` by
+default. Check the result with the `/models` request above.
+
+Ollama bills nothing, so its price is yours to invent. Pick one that makes the
+budget run out when you want it to, or use a token budget. A price of zero
+doesn't make a model free: a request that costs nothing is still charged the
+$0.001.
+
 Left unset everywhere, no cost ceiling applies and only the token budget
 enforces. The resolved value appears on the grant:
 
