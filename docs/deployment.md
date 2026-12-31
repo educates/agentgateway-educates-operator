@@ -287,7 +287,7 @@ spec:
         key: api-key
     - name: smart
       provider: Anthropic
-      model: claude-sonnet-4-5-20250929
+      model: claude-sonnet-5-6
       credentialRef:
         name: agentgateway-provider-credentials
         key: api-key
@@ -610,11 +610,25 @@ cannot be skipped.
 Pricing comes from agentgateway's own built-in model cost catalog, which covers
 the common models of OpenAI, Anthropic, Gemini, VertexAI, Bedrock and Azure
 among others. This project maintains no pricing data. A request to a model it
-has no price for is charged a flat pessimistic fallback of $0.001 rather than
-nothing, since charging nothing for an unpriced model would turn it into an
-unmetered one. At agentgateway 1.8.1 that is every model reached through Ollama
-or Openrouter, so there a cost budget limits the number of requests rather than
-what they cost: use a token budget instead.
+has no price for is charged a flat fallback of $0.001 rather than nothing, since
+charging nothing for an unpriced model would turn it into an unmetered one.
+There a cost budget limits the number of requests rather than what they cost,
+which for an expensive model is far more than the budget says: use a token
+budget instead.
+
+At agentgateway 1.9.0 the models without a price are every one reached through
+Ollama or Openrouter, and some older hosted ones, such as OpenAI's `gpt-5` and
+`o3` and Anthropic's `claude-sonnet-4-5`. The cost catalog changes with each
+agentgateway version, so check your models after an upgrade. The gateway lists
+a `pricing` object for each model it can price, and none for the others:
+
+```console
+curl -s "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY" \
+  | jq '.data[] | {id, pricing}'
+```
+
+Run it from a workshop session, where both variables are set. It also means that
+attendees can read the prices of the models they use.
 
 Left unset everywhere, no cost ceiling applies and only the token budget
 enforces. The resolved value appears on the grant:

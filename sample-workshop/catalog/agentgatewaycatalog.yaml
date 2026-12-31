@@ -126,7 +126,7 @@ spec:
 #       key: api-key
 #   - name: smart
 #     provider: Anthropic
-#     model: claude-sonnet-4-5-20250929
+#     model: claude-sonnet-5-6
 #     credentialRef:
 #       name: agentgateway-provider-credentials
 #       key: api-key
