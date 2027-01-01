@@ -31,6 +31,15 @@ const (
 	requeueAccepted = time.Minute
 )
 
+// requeueWaiting is how soon to look again at what the gateway normally does at
+// once, given the condition that reports it is still to come.
+func requeueWaiting(condition *metav1.Condition) time.Duration {
+	if time.Since(condition.LastTransitionTime.Time) > unreportedGrace {
+		return requeueShort
+	}
+	return requeueUnreported
+}
+
 // modelReport is what the gateway says about a model.
 type modelReport struct {
 	// serving means requests for the model can succeed.
@@ -174,11 +183,7 @@ func (r *AgentGatewayCatalogReconciler) reconcileAcceptance(ctx context.Context,
 			fmt.Sprintf("the gateway serves all %d catalog models", total))
 	}
 	if len(waiting) > 0 {
-		requeue = requeueUnreported
-		accepted := findCondition(catalog.Status.Conditions, agentgatewayv1alpha1.ConditionModelsAccepted)
-		if time.Since(accepted.LastTransitionTime.Time) > unreportedGrace {
-			requeue = requeueShort
-		}
+		requeue = requeueWaiting(findCondition(catalog.Status.Conditions, agentgatewayv1alpha1.ConditionModelsAccepted))
 	}
 
 	switch {

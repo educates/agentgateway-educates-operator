@@ -32,7 +32,7 @@ func reportedModel(name, parent string, generation, observed int64, accepted, re
 	return model
 }
 
-// The cases and messages are the ones agentgateway 1.8.1 reports on a cluster.
+// The cases and messages are the ones agentgateway 1.9.0 reports on a cluster.
 func TestReadModelReport(t *testing.T) {
 	silent := newModel()
 	silent.SetName("fast")
@@ -53,8 +53,8 @@ func TestReadModelReport(t *testing.T) {
 		{
 			name: "a listener that does not name the kind",
 			model: reportedModel("fast", GatewayName, 1, 1, false, true,
-				`kind AgentgatewayModel is not allowed by Gateway agw/unlisted listener "llm"`),
-			wantRefusal: `kind AgentgatewayModel is not allowed by Gateway agw/unlisted listener "llm"`,
+				`kind AgentgatewayModel is not allowed by Gateway agw/unlisted listener "llm" (allowed kinds: HTTPRoute, GRPCRoute)`),
+			wantRefusal: `kind AgentgatewayModel is not allowed by Gateway agw/unlisted listener "llm" (allowed kinds: HTTPRoute, GRPCRoute)`,
 		},
 		{
 			// Accepted, and every request to it still fails.

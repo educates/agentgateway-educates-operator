@@ -79,7 +79,9 @@ type registrationInputs struct {
 	// costMicroDollars is nil when no cost ceiling applies.
 	costMicroDollars *int64
 
-	window    agentgatewayv1alpha1.BudgetWindow
+	window agentgatewayv1alpha1.BudgetWindow
+
+	// expiresAt is zero for the operator's own key, which has no expiry.
 	expiresAt time.Time
 }
 
@@ -107,13 +109,15 @@ type registrationInputs struct {
 func buildRegistration(in registrationInputs) registrationEntry {
 	metadata := map[string]string{
 		metadataKeySession: in.sessionName,
-		// RFC 3339 in UTC, so the value is unambiguous and CEL can parse
-		// it with timestamp().
-		metadataKeyExpiresAt: in.expiresAt.UTC().Format(time.RFC3339),
 		// Always written, unlike the budgets: the window is a property of the
 		// grant whether or not a ceiling is inherited, and the rate-limit
 		// service rejects an empty unit.
 		metadataKeyBudgetWindow: string(in.window),
+	}
+	if !in.expiresAt.IsZero() {
+		// RFC 3339 in UTC, so the value is unambiguous and CEL can parse it
+		// with timestamp().
+		metadata[metadataKeyExpiresAt] = in.expiresAt.UTC().Format(time.RFC3339)
 	}
 	if in.tokenBudget != nil {
 		// A string because agentgateway's metadata is map[string]string. The
