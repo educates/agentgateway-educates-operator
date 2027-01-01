@@ -221,7 +221,8 @@ spec:
 ```
 
 It needs agentgateway 1.6 or later. Only the version this operator embeds,
-1.9.0, is tested.
+1.9.0, is tested. Before 1.9.0, [cost budgets](#cost-budgets) hardly limit a model
+that agentgateway has no price for.
 
 Since the operator installs no charts here, it can do without the permissions
 for it:
@@ -609,26 +610,38 @@ cannot be skipped.
 
 Pricing comes from agentgateway's own built-in model cost catalog, which covers
 the common models of OpenAI, Anthropic, Gemini, VertexAI, Bedrock and Azure
-among others. This project maintains no pricing data. A request to a model it
-has no price for is charged a flat fallback of $0.001 rather than nothing, since
-charging nothing for an unpriced model would turn it into an unmetered one.
-There a cost budget limits the number of requests rather than what they cost,
-which for an expensive model is far more than the budget says: use a token
-budget instead.
+among others. This project maintains no pricing data.
+
+**A model without a price refuses every session that has a cost budget**, since
+nothing says what a request to it costs. The attendee gets a 403 with the code
+`model_authorization_denied`. Sessions with only a token budget use the model as
+usual. The catalog names the models it applies to:
+
+```console
+$ kubectl get agentgatewaycatalog cluster \
+    -o jsonpath='{.status.conditions[?(@.type=="ModelsPriced")].message}{"\n"}'
+agentgateway has no price for local, smart: keys with a cost budget are refused on a model without a price
+```
 
 At agentgateway 1.9.0 the models without a price are every one reached through
 Ollama or Openrouter, and some older hosted ones, such as OpenAI's `gpt-5` and
-`o3` and Anthropic's `claude-sonnet-4-5`. The cost catalog changes with each
-agentgateway version, so check your models after an upgrade. The gateway lists
-a `pricing` object for each model it can price, and none for the others:
+`o3` and Anthropic's `claude-sonnet-4-5`. With `defaultCostBudget` set and only
+such models in the catalog, every session that inherits the default is refused
+everywhere. Either [give the models a price](#giving-a-model-a-price), or use a
+token budget instead. The cost catalog changes with each agentgateway version,
+so check the condition after an upgrade.
 
-```console
-curl -s "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY" \
-  | jq '.data[] | {id, pricing}'
-```
+A model you add, or point at another upstream model, also refuses sessions with a
+cost budget until the operator has read its price from the gateway, which takes a
+few seconds. If it can't read the prices, the condition says why, and the models
+already in use stay as they are.
 
-Run it from a workshop session, where both variables are set. It also means that
-attendees can read the prices of the models they use.
+An [existing agentgateway](#running-on-an-existing-agentgateway) older than 1.9.0
+doesn't say which models have a price, and neither does one whose version the
+operator can't read. There no model is refused. A request that can't be priced is
+charged $0.001, so a cost budget limits the number of requests rather than what
+they cost, which for an expensive model is far more than the budget says. The
+condition reports that as `PricesNotListed`: use a token budget there.
 
 #### Giving a model a price
 
@@ -685,12 +698,21 @@ kubectl patch agentgatewayparameters agentgateway-educates \
 This replaces the gateway's pod. Later changes to the ConfigMap need no restart,
 and take effect within a minute or two. On an `ExternalAgentgateway` platform both
 objects go in the namespace of the operator's Gateway, `agentgateway-educates` by
-default. Check the result with the `/models` request above.
+default.
+
+Once the operator has seen the price, the catalog's `ModelsPriced` condition no
+longer names the model, and sessions with a cost budget can use it. To see the
+prices themselves, ask the gateway from a workshop session, where both variables
+are set. Attendees can do the same:
+
+```console
+curl -s "$OPENAI_BASE_URL/models" -H "Authorization: Bearer $OPENAI_API_KEY" \
+  | jq '.data[] | {id, pricing}'
+```
 
 Ollama bills nothing, so its price is yours to invent. Pick one that makes the
 budget run out when you want it to, or use a token budget. A price of zero
-doesn't make a model free: a request that costs nothing is still charged the
-$0.001.
+doesn't make a model free: a request that costs nothing is still charged $0.001.
 
 Left unset everywhere, no cost ceiling applies and only the token budget
 enforces. The resolved value appears on the grant:
@@ -905,7 +927,11 @@ If the Secret exists but the registration does not, the session did not reach
 
 ### An attendee gets 403
 
-Their key is past its `ttl`. The grant says when it expired:
+With the code `model_authorization_denied`, the session has a cost budget and
+the model has no price. See [Cost budgets](#cost-budgets) for how to find those
+models, and [Giving a model a price](#giving-a-model-a-price) for the way out.
+
+Otherwise their key is past its `ttl`. The grant says when it expired:
 
 ```console
 kubectl get agentgatewaysession "$SESSION" -n "$WORKSHOP_NAMESPACE" \

@@ -227,7 +227,8 @@ If a cleanup gave up, the operator logs loudly when it does, find and remove
 what it left:
 
 ```console
-# Everything this operator registered.
+# Everything this operator registered. The one named
+# agentgateway-educates-operator is its own key, not a leak.
 kubectl get configmap -n agentgateway-system -l agentgateway.dev/apikey=true
 
 # One session's registration.

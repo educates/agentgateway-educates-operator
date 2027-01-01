@@ -97,7 +97,13 @@ expressed in US dollars. Priced per request by agentgateway against its own
 model cost catalog, so an expensive **catalog model** drains it faster than a
 cheap one and the ceiling means the same thing whichever model an attendee
 picks. Enforced alongside the **token budget**, never instead of it, and
-reachable without the database ADR-0001 rejected (ADR-0009).
+reachable without the database ADR-0001 rejected. An **unpriced model** refuses
+a key that carries one (ADR-0009).
+
+**Unpriced model**: a **catalog model** agentgateway has no price for, neither
+in its own cost catalog nor in the prices a cluster operator adds. Nothing says
+what a request to it costs, so a **cost budget** could not limit spending there.
+A model priced at zero is not one: its price is known.
 
 **Budget window**: how long one budget lasts before it refills, governing the
 **token budget** and the **cost budget** alike. Defaults to a day, which
