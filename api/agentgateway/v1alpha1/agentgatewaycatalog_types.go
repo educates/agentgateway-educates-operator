@@ -166,6 +166,9 @@ type BudgetSpec struct {
 	// A decimal string for the same reason the grant's is: no floating-point
 	// field belongs in a custom resource. Unset means grants inherit no cost
 	// ceiling, and the token budget alone applies to them.
+	//
+	// Every session that inherits it is refused on the models agentgateway has
+	// no price for, which the ModelsPriced condition names.
 	// +kubebuilder:validation:Pattern=`^(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*(\.[0-9]+)?)$`
 	// +optional
 	DefaultCostBudget string `json:"defaultCostBudget,omitempty"`

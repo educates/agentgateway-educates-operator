@@ -41,6 +41,14 @@ type AgentGatewayCatalogReconciler struct {
 	// absent" from "my REST mapper is stale", which otherwise look identical:
 	// both surface as a no-kind-match.
 	Discovery discovery.DiscoveryInterface
+
+	// ListModels reads the models from the gateway. Left nil, it asks the
+	// gateway itself.
+	ListModels ModelLister
+
+	// prices needs no lock: the catalog is a singleton, so its reconciles never
+	// overlap.
+	prices priceWatch
 }
 
 // +kubebuilder:rbac:groups=agentgateway.operators.educates.dev,resources=agentgatewaycatalogs,verbs=get;list;watch;create;update;patch;delete
@@ -104,7 +112,12 @@ func (r *AgentGatewayCatalogReconciler) Reconcile(ctx context.Context, req ctrl.
 			"agentgateway's CRDs are not established yet")
 	}
 
-	if err := r.renderModels(ctx, catalog, gatewayNamespace); err != nil {
+	plane, err := r.readDataPlane(ctx, gatewayNamespace)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("read the gateway's Deployment: %w", err)
+	}
+
+	if err := r.renderModels(ctx, catalog, gatewayNamespace, plane); err != nil {
 		setCondition(&catalog.Status.Conditions, catalog.Generation,
 			agentgatewayv1alpha1.ConditionModelsRendered, metav1.ConditionFalse,
 			agentgatewayv1alpha1.ReasonFailed, err.Error())
@@ -127,7 +140,11 @@ func (r *AgentGatewayCatalogReconciler) Reconcile(ctx context.Context, req ctrl.
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{RequeueAfter: requeue}, r.updateCatalogStatus(ctx, catalog)
+	requeuePrices, err := r.reconcilePrices(ctx, catalog, gatewayNamespace, plane)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: min(requeue, requeuePrices)}, r.updateCatalogStatus(ctx, catalog)
 }
 
 // renderModels writes one internal model plus one alias per catalog entry.
@@ -135,13 +152,18 @@ func (r *AgentGatewayCatalogReconciler) Reconcile(ctx context.Context, req ctrl.
 // The pair is what keeps attendees from learning the provider or upstream model
 // behind a name: the concrete model is Internal, so it can only be selected by
 // a virtual model, and the alias is what an attendee addresses.
-func (r *AgentGatewayCatalogReconciler) renderModels(ctx context.Context, catalog *agentgatewayv1alpha1.AgentGatewayCatalog, namespace string) error {
+func (r *AgentGatewayCatalogReconciler) renderModels(ctx context.Context, catalog *agentgatewayv1alpha1.AgentGatewayCatalog, namespace string, plane dataPlane) error {
 	for _, model := range catalog.Spec.Models {
-		if err := r.ensureInternalModel(ctx, catalog, namespace, model); err != nil {
+		wrote, err := r.ensureInternalModel(ctx, namespace, model, plane)
+		if err != nil {
 			return fmt.Errorf("render internal model for %q: %w", model.Name, err)
 		}
-		if err := r.ensureAliasModel(ctx, catalog, namespace, model); err != nil {
+		wroteAlias, err := r.ensureAliasModel(ctx, namespace, model)
+		if err != nil {
 			return fmt.Errorf("render alias for %q: %w", model.Name, err)
+		}
+		if wrote || wroteAlias {
+			r.prices.wrote()
 		}
 	}
 	return r.pruneModels(ctx, catalog, namespace)
@@ -200,13 +222,56 @@ func internalModelName(catalogName string) string {
 	return catalogName + "-upstream"
 }
 
-// ensureInternalModel writes the concrete model: the provider, the upstream
-// model name, and the credential.
+// ensureInternalModel writes the concrete model, and reports whether there was
+// anything to write.
 //
-// The credential lives here rather than on the alias because agentgateway's CEL
-// forbids a `policies` block on a virtual model.
-func (r *AgentGatewayCatalogReconciler) ensureInternalModel(ctx context.Context, catalog *agentgatewayv1alpha1.AgentGatewayCatalog, namespace string, model agentgatewayv1alpha1.CatalogModel) error {
+// A model whose price is not known yet refuses keys that carry a cost budget: a
+// new one, and one that now stands for another upstream model. One already
+// being served keeps what reconcilePrices last decided, so a price that can't
+// be read just now stops no workshop.
+func (r *AgentGatewayCatalogReconciler) ensureInternalModel(ctx context.Context, namespace string, model agentgatewayv1alpha1.CatalogModel, plane dataPlane) (bool, error) {
 	name := internalModelName(model.Name)
+
+	live := newModel()
+	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, live)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+
+	refuse := err != nil || !sameUpstream(live, model) || refusesCostBudgets(live)
+	if plane.found && !plane.listsPrices {
+		// Its models would refuse for good: the prices never come.
+		refuse = false
+	}
+	return r.applyModel(ctx, namespace, name, internalModelSpec(model, refuse))
+}
+
+// sameUpstream reports whether a rendered model stands for the provider and
+// upstream model its catalog entry names, which is what a price goes by.
+func sameUpstream(live *unstructured.Unstructured, model agentgatewayv1alpha1.CatalogModel) bool {
+	provider, _, _ := unstructured.NestedString(live.Object, "spec", "provider")
+	upstream, _, _ := unstructured.NestedString(live.Object, "spec", "match", "model")
+	return provider == string(model.Provider) && upstream == model.Model
+}
+
+// internalModelSpec is the concrete model: the provider, the upstream model
+// name, the credential, and whether it refuses keys that carry a cost budget.
+//
+// The credential and the refusal live here rather than on the alias because
+// agentgateway's CEL forbids a `policies` block on a virtual model. A request
+// for the alias meets them all the same.
+func internalModelSpec(model agentgatewayv1alpha1.CatalogModel, refuse bool) map[string]any {
+	policies := map[string]any{
+		"auth": map[string]any{
+			"secretRef": map[string]any{
+				"name": model.CredentialRef.Name,
+				"key":  model.CredentialKey(),
+			},
+		},
+	}
+	if refuse {
+		policies["authorization"] = refuseCostBudgets()
+	}
 
 	spec := map[string]any{
 		"parentRefs": []any{
@@ -223,20 +288,12 @@ func (r *AgentGatewayCatalogReconciler) ensureInternalModel(ctx context.Context,
 		"match": map[string]any{
 			"model": model.Model,
 		},
-		"policies": map[string]any{
-			"auth": map[string]any{
-				"secretRef": map[string]any{
-					"name": model.CredentialRef.Name,
-					"key":  model.CredentialKey(),
-				},
-			},
-		},
+		"policies": policies,
 	}
 	if model.BaseURL != "" {
 		spec["baseURL"] = model.BaseURL
 	}
-
-	return r.applyModel(ctx, catalog, namespace, name, spec)
+	return spec
 }
 
 // ensureAliasModel writes the virtual model an attendee addresses.
@@ -244,7 +301,7 @@ func (r *AgentGatewayCatalogReconciler) ensureInternalModel(ctx context.Context,
 // A single-target weighted virtual model: the degenerate case of agentgateway's
 // weighted routing, which is the simplest way to express a pure alias. Failover
 // and real weighting are deliberately out of scope.
-func (r *AgentGatewayCatalogReconciler) ensureAliasModel(ctx context.Context, catalog *agentgatewayv1alpha1.AgentGatewayCatalog, namespace string, model agentgatewayv1alpha1.CatalogModel) error {
+func (r *AgentGatewayCatalogReconciler) ensureAliasModel(ctx context.Context, namespace string, model agentgatewayv1alpha1.CatalogModel) (bool, error) {
 	spec := map[string]any{
 		"parentRefs": []any{
 			map[string]any{
@@ -276,11 +333,12 @@ func (r *AgentGatewayCatalogReconciler) ensureAliasModel(ctx context.Context, ca
 		// virtualModel, which is why the credential sits on the internal model.
 	}
 
-	return r.applyModel(ctx, catalog, namespace, model.Name, spec)
+	return r.applyModel(ctx, namespace, model.Name, spec)
 }
 
-// applyModel creates or updates one AgentgatewayModel.
-func (r *AgentGatewayCatalogReconciler) applyModel(ctx context.Context, catalog *agentgatewayv1alpha1.AgentGatewayCatalog, namespace, name string, spec map[string]any) error {
+// applyModel creates or updates one AgentgatewayModel, and reports whether there
+// was anything to write.
+func (r *AgentGatewayCatalogReconciler) applyModel(ctx context.Context, namespace, name string, spec map[string]any) (bool, error) {
 	live := newModel()
 	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, live)
 	if apierrors.IsNotFound(err) {
@@ -289,26 +347,26 @@ func (r *AgentGatewayCatalogReconciler) applyModel(ctx context.Context, catalog 
 		desired.SetNamespace(namespace)
 		desired.SetLabels(map[string]string{ManagedByLabel: ManagedByValue})
 		if err := unstructured.SetNestedMap(desired.Object, spec, "spec"); err != nil {
-			return err
+			return false, err
 		}
 		if err := r.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
+			return false, err
 		}
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	// The catalog is reconciled on a timer, so most passes have nothing to
 	// write.
 	labels := live.GetLabels()
 	if equality.Semantic.DeepEqual(live.Object["spec"], any(spec)) && labels[ManagedByLabel] == ManagedByValue {
-		return nil
+		return false, nil
 	}
 
 	if err := unstructured.SetNestedMap(live.Object, spec, "spec"); err != nil {
-		return err
+		return false, err
 	}
 	if labels == nil {
 		labels = map[string]string{}
@@ -316,7 +374,7 @@ func (r *AgentGatewayCatalogReconciler) applyModel(ctx context.Context, catalog 
 	labels[ManagedByLabel] = ManagedByValue
 	live.SetLabels(labels)
 
-	return r.Update(ctx, live)
+	return true, r.Update(ctx, live)
 }
 
 // customResourceKindsPresent probes discovery for agentgateway's kinds.

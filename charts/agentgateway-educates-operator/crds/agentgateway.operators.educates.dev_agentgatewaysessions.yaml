@@ -119,7 +119,9 @@ spec:
                   Where TokenBudget counts every model's tokens the same, this charges each
                   request what the provider actually bills for it, so an expensive model
                   drains the budget faster than a cheap one and the ceiling means the same
-                  thing whichever model an attendee picks.
+                  thing whichever model an attendee picks. A model agentgateway has no
+                  price for refuses the attendee: the catalog's ModelsPriced condition
+                  names those.
 
                   A cost budget is enforced *alongside* the token budget, not instead of
                   it: whichever runs out first stops the attendee. The token budget stays

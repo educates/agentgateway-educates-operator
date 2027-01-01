@@ -254,6 +254,31 @@ var _ = Describe("AgentGatewayPlatform teardown and provider switching", func() 
 				"a model without this operator's managed-by label must survive teardown")
 		})
 
+		// On an external agentgateway the namespace can outlive the platform, and
+		// the operator's key has no session to clean up after it.
+		It("removes the registration of the operator's own key, and no attendee's", func() {
+			createPlatformIn(namespace)
+			driveToReadyIn(namespace)
+
+			registration := func(name string) *corev1.ConfigMap {
+				return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+					Namespace: namespace, Name: name,
+					Labels: map[string]string{
+						ManagedByLabel: ManagedByValue, agentgatewayv1alpha1.RegistrationLabel: "true",
+					},
+				}}
+			}
+			Expect(k8sClient.Create(ctx, registration(OperatorKeyName))).To(Succeed())
+			Expect(k8sClient.Create(ctx, registration("ws-001-agentgateway"))).To(Succeed())
+
+			deletePlatformAndWait()
+
+			gone := k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: OperatorKeyName}, &corev1.ConfigMap{})
+			Expect(apierrors.IsNotFound(gone)).To(BeTrue())
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: "ws-001-agentgateway"},
+				&corev1.ConfigMap{})).To(Succeed())
+		})
+
 		// Teardown is retried, so it must be safe to run against a cluster where
 		// some of it has already happened.
 		It("is idempotent: a drain with nothing left to remove still completes", func() {

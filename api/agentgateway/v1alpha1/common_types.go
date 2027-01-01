@@ -49,6 +49,14 @@ const (
 	// catalog that is not ready withholds every new attendee's key, and one
 	// broken model is no reason to.
 	ConditionModelsAccepted = "ModelsAccepted"
+
+	// ConditionModelsPriced reports whether agentgateway has a price for every
+	// model it serves. False names the models without one, on which a key with
+	// a cost budget is refused. Unknown means the operator can't tell, and why.
+	//
+	// Separate from Ready, which it does not affect: a model without a price
+	// works for every key that has no cost budget.
+	ConditionModelsPriced = "ModelsPriced"
 )
 
 // Condition types set by the AgentGatewaySession controller.
@@ -100,4 +108,6 @@ const (
 	ReasonCustomResourceKinds = "CustomResourceKindsMissing"
 	ReasonBudgetClamped       = "BudgetClamped"
 	ReasonModelsRefused       = "ModelsRefused"
+	ReasonModelsUnpriced      = "ModelsUnpriced"
+	ReasonPricesNotListed     = "PricesNotListed"
 )

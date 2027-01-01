@@ -71,19 +71,21 @@ func costBudgetOverride(window string) string {
 		`{"unit": ` + unit + `, "requestsPerUnit": 1}`
 }
 
-// unpricedRequestMicroDollars is charged against a cost budget when a request
-// could not be priced.
+// unpricedRequestMicroDollars is the least a request is charged against a cost
+// budget, and what one that could not be priced is charged.
 //
-// agentgateway prices each request against its own built-in model cost catalog
-// and exposes the realized dollar cost to CEL, but it states plainly that a
-// request is not charged when its provider does not report the cost the budget
-// unit needs. Unpriced models are therefore a real case, not a hypothetical.
+// It limits how many requests a budget allows, not what they cost: on an
+// expensive model a tenth of a cent is far below what the provider bills. So a
+// model agentgateway has no price for refuses keys that carry a cost budget,
+// see catalog_pricing.go, and this is what is left for:
 //
-// The fallback is deliberately pessimistic rather than zero. Charging nothing
-// for what cannot be priced turns an unpriced model into an unmetered one,
-// which is the failure this feature exists to prevent. A tenth of a cent per
-// request is high enough that a runaway loop still exhausts a small budget, and
-// low enough that a workshop on a priced model never notices it.
+//   - a request that costs nothing or next to it
+//   - a request agentgateway could not price on a model that has a price
+//   - a gateway that does not say which models have one
+//
+// Not zero, because a budget that is never charged is not enforced. A tenth of
+// a cent is high enough that a runaway loop exhausts a small budget, and low
+// enough that a workshop on a priced model never notices it.
 const unpricedRequestMicroDollars = 1000
 
 // costExpression is what each request charges against the cost budget.
@@ -94,8 +96,8 @@ const unpricedRequestMicroDollars = 1000
 // addresses the service being unreachable rather than a descriptor being
 // dropped, and there is no feedback path back to this operator: a skipped
 // descriptor is a budget silently not enforced. So the expression tests for a
-// priced cost before using it and charges the pessimistic flat fallback
-// otherwise, rather than risking an evaluation failure.
+// priced cost before using it and charges the flat fallback otherwise, rather
+// than risking an evaluation failure.
 // The field is `llm.cost.total`, not `llm.total_cost`. agentgateway's LLM CEL
 // context is camelCase and groups the realized cost under an object that is
 // itself absent when the model could not be priced, which is what the has()
@@ -106,7 +108,7 @@ const unpricedRequestMicroDollars = 1000
 // The charge is floored at the fallback rather than merely defaulted to it.
 // Two cases reach zero and both must still cost something:
 //
-//   - the model is absent from the cost catalog, so `llm.cost` is absent and
+//   - agentgateway could not price the request, so `llm.cost` is absent and
 //     the ternary takes the fallback branch
 //   - the cost object exists but prices this request at zero, or below one
 //     micro-dollar so that int() truncates it away, which is what a small

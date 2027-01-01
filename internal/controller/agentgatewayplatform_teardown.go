@@ -130,7 +130,25 @@ func (r *AgentGatewayPlatformReconciler) drainConfiguration(ctx context.Context,
 		return fmt.Errorf("delete catalog models: %w", err)
 	}
 
+	if err := r.drainOperatorKey(ctx, namespace); err != nil {
+		return fmt.Errorf("delete the operator's key registration: %w", err)
+	}
+
 	return nil
+}
+
+// drainOperatorKey removes the registration of the key the catalog controller
+// reads the models with. The registrations of attendees are the sessions' to
+// remove.
+func (r *AgentGatewayPlatformReconciler) drainOperatorKey(ctx context.Context, namespace string) error {
+	registration := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: OperatorKeyName}, registration); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if registration.Labels[ManagedByLabel] != ManagedByValue {
+		return nil
+	}
+	return r.deleteIfPresent(ctx, registration)
 }
 
 // drainModels removes the models the catalog rendered.
